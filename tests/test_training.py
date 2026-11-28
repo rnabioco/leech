@@ -201,6 +201,12 @@ class TestTrainer:
         trainer.train(epochs=2)
         trainer.save_history()
 
+        # Completion marker (#476): written by the finished run, kept by a re-save
+        with open(tmp_path / "summary.json") as f:
+            done = json.load(f)
+        assert done["completed"] is True
+        assert done["epochs_completed"] == 2
+
         # Check that metrics.json was created
         metrics_path = tmp_path / "metrics.json"
         assert metrics_path.exists()
@@ -1209,6 +1215,10 @@ class TestInterruptSafeResume:
 
         assert not (output_dir / "model_resume.pt").exists()
         assert (output_dir / "model_last.pt").exists()
+        with open(output_dir / "summary.json") as f:
+            summary = json.load(f)
+        assert summary["completed"] is True
+        assert summary["epochs_completed"] == 2
 
     def test_rolling_checkpoint_written_every_epoch(self, temp_chunks_file, tmp_path, monkeypatch):
         output_dir = tmp_path / "training"
@@ -1235,6 +1245,8 @@ class TestInterruptSafeResume:
         )
         assert resume_ckpt["epoch"] == 2
         assert not (output_dir / "model_last.pt").exists()
+        # No positive completion marker for an unfinished run (#476)
+        assert not (output_dir / "summary.json").exists()
 
     def test_interrupted_run_resumes_to_identical_history(
         self, temp_chunks_file, tmp_path, monkeypatch
