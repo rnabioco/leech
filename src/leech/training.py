@@ -94,6 +94,14 @@ def _seed_worker(worker_id: int) -> None:
     random.seed(worker_seed)
 
 
+def _atomic_json_save(obj: Any, path: Path) -> None:
+    """Write JSON atomically, so ``path`` is absent or complete, never partial."""
+    tmp_path = path.with_name(path.name + ".tmp")
+    with open(tmp_path, "w") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp_path, path)
+
+
 def _atomic_torch_save(obj: Any, path: Path) -> None:
     """Write a checkpoint atomically: ``path`` never holds a truncated file.
 
@@ -961,6 +969,9 @@ class Trainer:
         # out of the JSON/checkpoint outputs if validation never runs at all.
         self.best_val_selection = float("-inf")
         self.best_epoch = 0
+        # Set by ``_finalize`` just before the summary is written; the only
+        # thing that makes ``summary.json`` say ``"completed": true`` (#476).
+        self._completed = False
         self.start_epoch = 1
         self._best_model_state: dict[str, Any] | None = None
         # Raw gathered (labels, probs) from the most recent validate() call,
@@ -2028,6 +2039,10 @@ class Trainer:
             return
         self.save_checkpoint("model_last.pt", epoch=last_epoch)
         self._ensure_best_checkpoint()
+        # summary.json is the positive completion marker (#476) and so is the
+        # LAST artifact written: every checkpoint above is already in place
+        # when it appears, and it is replaced atomically.
+        self._completed = True
         self.save_history()
         if self._is_main:
             (self.output_dir / "model_resume.pt").unlink(missing_ok=True)
@@ -2175,11 +2190,17 @@ class Trainer:
         with open(history_path, "w") as f:
             json.dump(self.history, f, indent=2)
 
-        # Save summary (only if training occurred)
+        # Save summary (only if training occurred, or to mark completion)
         if len(self.history["train_loss"]) == 0:
+            if self._completed:
+                _atomic_json_save(
+                    {"completed": True, "epochs_completed": 0}, self.output_dir / "summary.json"
+                )
             return
 
         summary = {
+            "completed": self._completed,
+            "epochs_completed": len(self.history["train_loss"]),
             "best_val_acc": self.best_val_acc,
             "best_val_f1": self.best_val_f1,
             "best_val_auc": self.best_val_auc,
@@ -2223,9 +2244,7 @@ class Trainer:
                     checkpoint_metric=self._checkpoint_metric,
                 )
 
-        summary_path = self.output_dir / "summary.json"
-        with open(summary_path, "w") as f:
-            json.dump(summary, f, indent=2)
+        _atomic_json_save(summary, self.output_dir / "summary.json")
 
 
 def _train_worker(ctx: DistContext, kwargs: dict[str, Any]) -> dict[str, Any]:
