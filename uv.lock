@@ -680,16 +680,16 @@ wheels = [
 
 [[package]]
 name = "escapepod"
-version = "0.34.0"
+version = "0.35.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/14/e8/3304e32adae728e69d1195005a233845ffb3f14f77c92212be2597bdb6b0/escapepod-0.34.0.tar.gz", hash = "sha256:13a111d0b4312cb18a8001c0799bd8ff40b600d39f689700722591d756d66a1c", size = 1389956, upload-time = "2026-11-07T13:45:11.692Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/81/121c7c4097e3e1915a5e63d621cab93bdc615fc61e7d3eb5bc389e6fc5b6/escapepod-0.35.0.tar.gz", hash = "sha256:780860b5e6003d9c06d3a334b1a46f613c15616a6f25651958a927503719da50", size = 2110029, upload-time = "2026-11-30T22:47:51.679Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/25/e5afe672686a4560370e3a4b568d2ec3857855429c59debf98a66c74d4f9/escapepod-0.34.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:2ad6076266ca8070898c61ac46d0177511f7fad314276115e1948c112b1751a3", size = 2049915, upload-time = "2026-11-07T13:45:02.099Z" },
-    { url = "https://files.pythonhosted.org/packages/27/c9/fb8c3a8da25b5a1a5948e3b3439fc833273ffaa0ca0a887fc7cf5cc6806d/escapepod-0.34.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:81966428e734907c7d5b1e7bc3e52ba49a66704e8ddef621843394b84dc87101", size = 1793679, upload-time = "2026-11-07T13:45:03.844Z" },
-    { url = "https://files.pythonhosted.org/packages/cd/7e/b549a89ffdfd678ee2958c2cd412fcd7b4664edd2b5948c46902d65389a5/escapepod-0.34.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d7a99dbd98c6ddfddb51bbef268ba2bb19639bc1ce1d2a405482e790cd87dda7", size = 1989662, upload-time = "2026-11-07T13:45:05.569Z" },
-    { url = "https://files.pythonhosted.org/packages/35/8f/dcf971e436e23fff304f2a9ef014ec87702a5abafa9ebaa4b8fa5bfdd77a/escapepod-0.34.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5a5df6057048f2aa3f5644d4c998139c986241bb3c5df2f0edf29700e13d5321", size = 2225084, upload-time = "2026-11-07T13:45:07.013Z" },
-    { url = "https://files.pythonhosted.org/packages/35/66/129c67db5c53c1f489d9851a08b02e19d5e40f4d76b6db2593852624cad0/escapepod-0.34.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:28c77708d487ee3198f7a9274ea85dd550c90fdb664aa56a3f6fd29f8b429944", size = 2201493, upload-time = "2026-11-07T13:45:08.478Z" },
-    { url = "https://files.pythonhosted.org/packages/13/fc/bc5528645fad7163891fbf3e311f832381e20f3e2e8b7944eff8cf04731c/escapepod-0.34.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:18ac1c9dd23cfb0917dddc097fb35df243c771e52b9b64fb5e488d7f5a4b0cc4", size = 2411484, upload-time = "2026-11-07T13:45:10.164Z" },
+    { url = "https://files.pythonhosted.org/packages/06/0f/a60185018cf0e0918fb9814c6b4258d8b44d97232bd23f21b1ab117ce0ac/escapepod-0.35.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:314b5f2038bfba4e19cf387579d0c4c38bb3b915706a29e17bf4f499839cdc7a", size = 2129976, upload-time = "2026-11-30T22:47:42.19Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/bf/288514d6a2207ecd062dc7d4d33823516c07e6cc301ed698c4385035f857/escapepod-0.35.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:9f48badd75798faf3093f0e069f26d25dd11bff1b5cebe4c65306fbc472221ba", size = 1857989, upload-time = "2026-11-30T22:47:43.802Z" },
+    { url = "https://files.pythonhosted.org/packages/46/46/e85c5255840c6c18150d7f2ccea4a443ebfc419fc0f00a523ea99c239de5/escapepod-0.35.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:104bbca0f41dc7ab3d0b0c6731d94161582a3e0aa42f61b13b26261b38495a20", size = 2060275, upload-time = "2026-11-30T22:47:45.176Z" },
+    { url = "https://files.pythonhosted.org/packages/be/14/f5812f1a86be5bf7109efac3a32eabd362c4a1fe09e2a067537785aecce0/escapepod-0.35.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:1f03a876535dd50b5e6daa9999fc735e805cf762c3f0b79b628384946b6f726c", size = 2306031, upload-time = "2026-11-30T22:47:47.531Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/f4/73e526504631de722b65b79f0267125bae1be5178036c978fe5c9d8a11d6/escapepod-0.35.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:8c43a14515f08bf84ea611dc3db4be8a5a9fe4e5e9cbb3a3796cef9de267f870", size = 2265515, upload-time = "2026-11-30T22:47:48.88Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/19/5d39d5f06fd1f27a5f8bbb228aca7e543c76811de56f318ed115649c8f1f/escapepod-0.35.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:f89e76377bd06d0d653c7096b47874710affcbe2287e5e79920d558a29c9707a", size = 2489089, upload-time = "2026-11-30T22:47:50.326Z" },
 ]
 
 [[package]]
