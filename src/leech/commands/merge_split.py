@@ -53,6 +53,10 @@ def _propagate_prepare_config(input_paths: list[Path], output_dir: Path) -> None
     many chunks came from the other input(s).
     """
     configs: list[dict] = []
+    # Parallel to `input_paths`: an input with no sidecar is legacy direct RNA
+    # (its contract is the legacy defaults), not an input to skip -- skipping
+    # it let a DNA corpus merge with an unlabelled one (issue #514).
+    contract_inputs: list[dict] = []
     # One entry per input: a missing sidecar (old data) is an undeclared input
     # for the label-divergence check, though it contributes no config below.
     divergence_blocks: list[dict | None] = []
@@ -61,12 +65,22 @@ def _propagate_prepare_config(input_paths: list[Path], output_dir: Path) -> None
         if sidecar.exists():
             with open(sidecar) as f:
                 configs.append(json.load(f))
+            contract_inputs.append(configs[-1])
             divergence_blocks.append(configs[-1].get("label_divergence"))
         else:
+            contract_inputs.append({})
             divergence_blocks.append(None)
 
     if not configs:
         return
+
+    # The data contract (reverse_signal, normalisation, anchor, refinement, the
+    # k-mer center and the level table) must agree: these change what every
+    # array in the corpus means, so a mismatch raises instead of warning and
+    # keeping "the first input's" values (issue #514, S1).
+    from leech.contract import check_contracts
+
+    check_contracts(contract_inputs, what="input")
 
     # Label-divergence declarations (issue #402): a merged corpus has one or
     # none. Mixed or disagreeing declarations raise rather than warn -- the
@@ -100,11 +114,9 @@ def _propagate_prepare_config(input_paths: list[Path], output_dir: Path) -> None
     # feature geometry actually differs is a silent shape/alignment error
     # downstream (issue #189). Old sidecars lack these keys, which compares
     # equal (None == None) rather than warning.
+    # (The data-contract keys -- anchor, refine_signal_map, signal_norm,
+    # reverse_signal, ... -- raise above and are not repeated here.)
     critical_keys = [
-        "anchor",
-        "refine_signal_map",
-        "signal_norm",
-        "reverse_signal",
         "motif_reference",
         "feature_start_resolved",
         "feature_end_resolved",

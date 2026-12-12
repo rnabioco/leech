@@ -40,6 +40,7 @@ from leech.constants import (
     DEFAULT_REFINE_HALF_BANDWIDTH,
     select_feature_channels,
 )
+from leech.contract import check_level_channels
 from leech.dataset import (
     LeechDataset,
     collate_fn,
@@ -2750,6 +2751,10 @@ def train_model(
                 _prepare_sidecar = json.load(f)
             _train_feature_channels = _prepare_sidecar.get("feature_channels")
             _corpus_motif_offset = _prepare_sidecar.get("motif_offset", motif_offset)
+            # A selection that needs level channels is refused up front on a
+            # corpus prepared without a level table (issue #514, S1), naming
+            # the cause rather than failing as an unknown channel later.
+            check_level_channels(feature_channels, _prepare_sidecar)
 
     # Channel ablation (issue #358 follow-up): validate a requested
     # `--feature-channels` subset against the corpus's *recorded* list right
@@ -3352,6 +3357,9 @@ def train_model(
         "reference_fasta": prepare_metadata.get("reference_fasta"),
         "anchor": prepare_metadata.get("anchor", "reference"),
         "signal_norm": prepare_metadata.get("signal_norm", "median_mad"),
+        # Provenance only (issue #514, D11): the resolved keys around it are the
+        # contract; this names the preset that produced them.
+        "chemistry": prepare_metadata.get("chemistry"),
         "reverse_signal": prepare_metadata.get("reverse_signal", True),
         "refine_signal_map": prepare_metadata.get("refine_signal_map", True),
         "refine_scale_iters": prepare_metadata.get("refine_scale_iters", 2),
