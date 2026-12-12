@@ -37,6 +37,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import (
+    CAN_BAM,
+    CAN_FIXTURES_AVAILABLE,
+    CAN_POD5,
     FIXTURES_DIR,
     LEVELS_FILE,
     TRNA_BAM,
@@ -127,9 +130,12 @@ def _config(
 
     signal_refiner = None
     if refine:
+        from leech.data import get_kmer_table
         from leech.signal_refine import SigMapRefiner
 
-        signal_refiner = SigMapRefiner.from_table(LEVELS_FILE, scale_iters=scale_iters)
+        # tRNA is direct RNA: the RNA004 table, not the DNA fixture table that
+        # this used to borrow (issue #514 S0).
+        signal_refiner = SigMapRefiner.from_table(get_kmer_table(), scale_iters=scale_iters)
 
     return PrepareConfig(
         pod5_path=pod5_path,
@@ -161,7 +167,9 @@ def _config(
     )
 
 
-def _run_both_backends(config: PrepareConfig, tmp_path) -> tuple[dict, dict]:
+def _run_both_backends(
+    config: PrepareConfig, tmp_path, *, bam: Path = TRNA_BAM, forward_only: bool = False
+) -> tuple[dict, dict]:
     """Serialize both backends' chunks and return the two npz payloads.
 
     Goes through ``save_chunks`` rather than comparing chunk dicts directly:
@@ -171,7 +179,9 @@ def _run_both_backends(config: PrepareConfig, tmp_path) -> tuple[dict, dict]:
     """
     from leech.preparation.parallel import _prepare_batch_rust, _process_read_chunk_worker
 
-    read_infos = collect_read_infos(TRNA_BAM, min_mapq=0)
+    read_infos = collect_read_infos(bam, min_mapq=0)
+    if forward_only:
+        read_infos = [ri for ri in read_infos if not ri.is_reverse]
     searcher = get_motif_searcher(
         mode=config.motif.motif_reference,
         reference_sequences=config.motif.reference_sequences,
@@ -503,6 +513,81 @@ class TestBackendFieldParity:
             tmp_path,
         )
         _assert_npz_parity(py, rs)
+
+
+def _dna_config(
+    *,
+    anchor: str,
+    table: bool,
+    center_idx: int = 6,
+    scale_iters: int = -1,
+) -> PrepareConfig:
+    """DNA (R10.4.1) config on the forward-strand ``can_*`` fixture reads.
+
+    ``reverse_signal=False`` (DNA is not stored 3'->5'), and the DNA level table
+    at *its* dominant base (6), not the midpoint -- see
+    ``tests/test_refinement_registration.py``. ``scale_iters=-1`` is the only
+    refinement setting held to parity here: refinement itself is the upstream
+    defect of rnabioco/escapepod-rs#546 and is identical on both backends, so
+    the other settings would only re-test the shared (wrong) DP.
+
+    The motif is CpG (``CG``, focus the C) searched in the basecalled sequence:
+    the fixture BAM carries no @SQ sequences, and ``anchor="reference"`` here
+    resolves the reference from the MD tag.
+    """
+    signal_refiner = None
+    if table:
+        from leech.signal_refine import SigMapRefiner
+
+        signal_refiner = SigMapRefiner.from_table(
+            LEVELS_FILE, scale_iters=scale_iters, center_idx=center_idx
+        )
+    return PrepareConfig(
+        pod5_path=CAN_POD5,
+        signal=SignalConfig(
+            reverse_signal=False,
+            anchor=anchor,
+            norm_method="median_mad",
+            refine_signal_map=table,
+            refine_scale_iters=scale_iters,
+            signal_refiner=signal_refiner,
+        ),
+        motif=MotifConfig(motif="CG", motif_offset=0, motif_reference="bam"),
+        chunk=ChunkConfig(base_justify="center", signal_context=(200, 200)),
+        labeling=LabelConfig(label="dna", label_int=1),
+    )
+
+
+@pytest.mark.skipif(not CAN_FIXTURES_AVAILABLE, reason="DNA fixtures not available")
+class TestDnaBackendParity:
+    """The same field-by-field parity, for DNA (issue #514, S0).
+
+    Until this class every case above was direct RNA, so ``reverse_signal=False``,
+    a non-midpoint k-mer center and a DNA level table were compared by nothing.
+    Only the 10 forward-strand reads are used: reverse-strand alignments are
+    processed as forward today (S8 of #514) and registering them is not a
+    property either backend has.
+    """
+
+    @pytest.mark.parametrize("anchor", ["reference", "basecall"])
+    def test_no_table(self, _rust_available, tmp_path, anchor):
+        py, rs = _run_both_backends(
+            _dna_config(anchor=anchor, table=False), tmp_path, bam=CAN_BAM, forward_only=True
+        )
+        _assert_npz_parity(py, rs)
+
+    @pytest.mark.parametrize("anchor", ["reference", "basecall"])
+    def test_dna_table_at_dominant_center(self, _rust_available, tmp_path, anchor):
+        py, rs = _run_both_backends(
+            _dna_config(anchor=anchor, table=True, center_idx=6),
+            tmp_path,
+            bam=CAN_BAM,
+            forward_only=True,
+        )
+        _assert_npz_parity(py, rs)
+        # Level-derived channels exist and are not all zero: a table that did
+        # not reach the extractor would leave this parity trivially true.
+        assert np.abs(py["features_flat"]).sum() > 0
 
 
 class TestRefineFalseWithRefinerIsRefused:
