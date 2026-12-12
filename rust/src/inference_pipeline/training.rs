@@ -650,6 +650,7 @@ mod tests {
             seq_to_sig,
             sequence,
             levels: None,
+            refined: false,
         };
 
         let signal_len = 400usize;

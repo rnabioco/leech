@@ -1,6 +1,6 @@
 """The data contract: what a corpus's arrays mean, as comparable values (issue #514, S1).
 
-A corpus is a function of how its reads were prepared. Seven of those choices
+A corpus is a function of how its reads were prepared. Eight of those choices
 change what the numbers in every chunk *are* -- not how the run was labelled or
 which reads were kept -- so two corpora that disagree on any of them cannot be
 concatenated, and a checkpoint trained on one cannot score the other:
@@ -14,6 +14,9 @@ concatenated, and a checkpoint trained on one cannot score the other:
 ``refine_half_bandwidth`` refinement DP band
 ``refine_kmer_center_idx`` which base of a k-mer window a level is attributed to
 ``kmer_table_sha256``   which level table
+``refine_revision``     which refinement frame (escapepod >= 0.36.0 is ``current``;
+                        a sidecar with no record is ``legacy``, the frame of
+                        escapepod-rs#546)
 ====================== =====================================================
 
 Chemistry names (``rna004``, ``dna-r10``) are provenance; these resolved values
@@ -41,7 +44,22 @@ CONTRACT_KEYS: tuple[str, ...] = (
     "refine_half_bandwidth",
     "refine_kmer_center_idx",
     "kmer_table_sha256",
+    "refine_revision",
 )
+
+#: The refinement frame of escapepod >= 0.36.0 (escapepod-rs#546 fixed: the DP
+#: no longer slides the base-to-signal map, and the dwell target is a fixed 4).
+#: This is a preprocessing revision, not a routine bump: a corpus refined under
+#: the legacy frame has base boundaries shifted toward the read start, and a
+#: model trained on it learned that frame. There is deliberately no switch back.
+REFINE_REVISION_CURRENT = "current"
+#: What a sidecar with no ``refine_revision`` means: refined by escapepod < 0.36.0.
+#: It is "unverified" in the same sense as an unknown table hash -- we cannot
+#: prove it was legacy, but nothing before the fix could have been current.
+REFINE_REVISION_LEGACY = "legacy"
+
+#: First escapepod release carrying the fixed frame.
+REFINE_FRAME_MIN_ESCAPEPOD = (0, 36, 0)
 
 #: Keys that only mean something when refinement is on. A corpus prepared with
 #: ``--no-refine-signal-map`` has no refiner at all, so the values its sidecar
@@ -51,6 +69,7 @@ _REFINEMENT_ONLY = (
     "refine_half_bandwidth",
     "refine_kmer_center_idx",
     "kmer_table_sha256",
+    "refine_revision",
 )
 
 #: What a sidecar that predates a key meant. Direct RNA with the bundled table:
@@ -64,6 +83,7 @@ _LEGACY_DEFAULTS: dict[str, Any] = {
     "refine_half_bandwidth": 5,
     "refine_kmer_center_idx": -1,
     "kmer_table_sha256": None,
+    "refine_revision": REFINE_REVISION_LEGACY,
 }
 
 #: ``refine_kmer_center_idx == -1`` is readable only from a legacy sidecar: the
@@ -84,6 +104,8 @@ def contract_view(config: Mapping[str, Any]) -> dict[str, Any]:
     for k in ("reverse_signal", "signal_norm", "anchor", "refine_signal_map"):
         if view[k] is None:
             view[k] = _LEGACY_DEFAULTS[k]
+    if view["refine_revision"] is None:
+        view["refine_revision"] = REFINE_REVISION_LEGACY
     view["reverse_signal"] = bool(view["reverse_signal"])
     view["refine_signal_map"] = bool(view["refine_signal_map"])
     if not view["refine_signal_map"]:
@@ -133,6 +155,62 @@ def check_contracts(configs: Sequence[Mapping[str, Any]], *, what: str = "inputs
             + ". Re-prepare every input with the same settings (chemistry names are "
             "provenance; the resolved values are the contract)."
         )
+
+
+def escapepod_version() -> str | None:
+    """The installed ``escapepod`` distribution version, or ``None`` if absent."""
+    from importlib import metadata
+
+    try:
+        return metadata.version("escapepod")
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def installed_refine_revision() -> str:
+    """The refinement frame the installed escapepod produces.
+
+    ``current`` from 0.36.0 on, ``legacy`` before it (or when the version cannot
+    be read as ``MAJOR.MINOR.PATCH``, which is "unverified" rather than a guess
+    in favour of the new frame).
+    """
+    import re
+
+    version = escapepod_version()
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "")
+    if m and tuple(int(g) for g in m.groups()) >= REFINE_FRAME_MIN_ESCAPEPOD:
+        return REFINE_REVISION_CURRENT
+    return REFINE_REVISION_LEGACY
+
+
+def refine_frame_record() -> dict[str, str | None]:
+    """The two provenance keys every new sidecar / model config carries."""
+    return {
+        "refine_revision": installed_refine_revision(),
+        "escapepod_version": escapepod_version(),
+    }
+
+
+def refine_frame_warning(config: Mapping[str, Any]) -> str | None:
+    """A warning when a checkpoint's refinement frame is not the installed one.
+
+    ``None`` when they agree or when the checkpoint did no refinement (then
+    there is no frame to disagree about). A checkpoint with no record is legacy.
+    """
+    view = contract_view(config)
+    if not view["refine_signal_map"]:
+        return None
+    trained, live = view["refine_revision"], installed_refine_revision()
+    if trained == live:
+        return None
+    return (
+        f"This model's training corpus used the {trained!r} signal-map refinement frame "
+        f"(no record = legacy, unverified), but the installed escapepod "
+        f"({escapepod_version()}) produces the {live!r} frame. Base boundaries and every "
+        "dwell and level-derived feature differ between the two (escapepod-rs#546), so its "
+        "scores are not comparable to training-time behaviour. Re-prepare the corpus and "
+        "retrain with this release."
+    )
 
 
 def level_channels_available(config: Mapping[str, Any]) -> bool:

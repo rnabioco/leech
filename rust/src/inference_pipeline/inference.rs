@@ -865,6 +865,7 @@ mod tests {
             seq_to_sig: vec![0, 2, 4, 6, 8, 10],
             sequence: b"ACGTA".to_vec(),
             levels: None,
+            refined: false,
         };
         let mut cfg = build_config(
             true,

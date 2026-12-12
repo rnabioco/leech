@@ -578,6 +578,12 @@ class InferenceSpec:
 
         refine_signal_map = bool(config.get("refine_signal_map", True) or signal_in_channels > 1)
         refine_scale_iters = int(config.get("refine_scale_iters", default_refine_scale_iters))
+        if refine_signal_map:
+            from leech.contract import refine_frame_warning
+
+            frame_warning = refine_frame_warning(config)
+            if frame_warning:
+                logger.warning(frame_warning)
 
         # The recorded feature-channel list (issue #358) -- a config lacking
         # the key (a checkpoint trained before this existed) means the
