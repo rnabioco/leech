@@ -1,0 +1,33 @@
+                                                                                                    
+ Usage: leech model bundle [OPTIONS]                                                                
+                                                                                                    
+ Bundle trained models into a single versioned file.                                                
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --model-dir                   PATH                          Root dir containing pair     │
+│                                                                     subdirectories (each with    │
+│                                                                     model_best.pt +              │
+│                                                                     config.json) [required]      │
+│                                                                     (PATH)                       │
+│  *  -o  --output                      PATH                          Output bundle .pt file path  │
+│                                                                     [required] (PATH)            │
+│  *  -v  --version                     TEXT                          Semantic version string      │
+│                                                                     (e.g., "0.1.0-alpha.1")      │
+│                                                                     [required] (TEXT)            │
+│         --comparison-type             [pairwise|one_vs_all|group|m  Comparison type (default:    │
+│                                       ulticlass]                    pairwise)                    │
+│                                                                     (pairwise|one_vs_all|group|  │
+│                                                                     multiclass)                  │
+│         --torchscript/--no-torchscri                                Bundle as TorchScript        │
+│         pt                                                          (standalone, no leech        │
+│                                                                     needed to load). Default:    │
+│                                                                     False.                       │
+│         --vmap/--no-vmap                                            Bundle with pre-stacked      │
+│                                                                     parameters for vectorized    │
+│                                                                     inference (requires          │
+│                                                                     vmap-compatible              │
+│                                                                     architecture, e.g. TCN with  │
+│                                                                     GroupNorm/LayerNorm).        │
+│                                                                     Default: False.              │
+│     -h  --help                                                      Show this message and exit.  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

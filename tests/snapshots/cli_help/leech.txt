@@ -1,0 +1,21 @@
+                                                                                                    
+ Usage: leech [OPTIONS] COMMAND [ARGS]...                                                           
+                                                                                                    
+ LEECH - Learning Enhanced Electrical Classifiers from Hanopore signals                             
+ A workflow-based CLI for nanopore signal classification:                                           
+ • leech data     - Prepare and process training data • leech model    - Train and optimize models  
+ • leech eval     - Evaluate models • leech predict  - Run inference on new data                    
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│      --version  Show the version and exit.                                                       │
+│  -h  --help     Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│  data             Prepare and process training data from...                                      │
+│  model            Train and optimize models.                                                     │
+│  eval             Evaluate trained models.                                                       │
+│  predict          Run inference on new data to generate...                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Documentation: https://rnabioco.github.io/leech/                                                   
+                                                                                                    

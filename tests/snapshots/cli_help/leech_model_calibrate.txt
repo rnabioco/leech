@@ -1,0 +1,35 @@
+                                                                                                    
+ Usage: leech model calibrate [OPTIONS]                                                             
+                                                                                                    
+ Learn post-hoc calibration on the validation set.                                                  
+ Binary models: Platt scaling — fits a, b so sigmoid(a*logit + b) is better calibrated. Writes      
+ platt.json.                                                                                        
+ Multiclass models: Temperature (default), matrix, or Dirichlet scaling. Writes calibration.json.   
+ For a parent directory with pair subdirs (e.g., one_vs_all/Ala_notAla/), calibrates each pair      
+ independently.                                                                                     
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --model-dir    PATH                            Model directory (with config.json and     │
+│                                                        model_best.pt), or parent with pair       │
+│                                                        subdirs [required] (PATH)                 │
+│  *      --val-data     PATH                            Validation data (.npz) used to learn      │
+│                                                        Platt scaling parameters [required]       │
+│                                                        (PATH)                                    │
+│         --device       TEXT                            Device for inference (default: cpu)       │
+│                                                        (TEXT)                                    │
+│         --batch-size   INTEGER                         Batch size for validation pass (default:  │
+│                                                        1024) (INTEGER)                           │
+│         --num-workers  INTEGER                         DataLoader workers (default: 0)           │
+│                                                        (INTEGER)                                 │
+│         --method       [temperature|matrix|dirichlet]  Multiclass calibration method (default:   │
+│                                                        temperature). Binary models always use    │
+│                                                        Platt scaling.                            │
+│                                                        (temperature|matrix|dirichlet)            │
+│         --reg-lambda   FLOAT                           L2 regularization toward identity for     │
+│                                                        matrix/dirichlet methods (default: 0.01)  │
+│                                                        (FLOAT)                                   │
+│     -o  --output       PATH                            Output path for calibration JSON          │
+│                                                        (default: model_dir/calibration.json).    │
+│                                                        Single model only. (PATH)                 │
+│     -h  --help                                         Show this message and exit.               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

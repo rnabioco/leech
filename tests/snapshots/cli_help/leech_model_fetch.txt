@@ -1,0 +1,13 @@
+                                                                                                    
+ Usage: leech model fetch [OPTIONS]                                                                 
+                                                                                                    
+ Download a model bundle from GitHub Releases.                                                      
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│      --name        TEXT  Model release name (e.g., ivc-pairwise-v1) (TEXT)                       │
+│      --version     TEXT  Model version (TEXT)                                                    │
+│      --tag         TEXT  Full release tag (alternative to name+version) (TEXT)                   │
+│  -o  --output-dir  PATH  Directory to download into (default: current dir) (PATH)                │
+│      --repo        TEXT  GitHub repo (owner/repo). Default: origin (TEXT)                        │
+│  -h  --help              Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

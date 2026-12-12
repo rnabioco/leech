@@ -1,0 +1,78 @@
+                                                                                                    
+ Usage: leech model benchmark [OPTIONS]                                                             
+                                                                                                    
+ Benchmark one training step: per-phase timing + GPU utilization.                                   
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --train-data                  PATH                          Training dataset (.npz or    │
+│                                                                     JSON chunks config) to       │
+│                                                                     benchmark against            │
+│                                                                     [required] (PATH)            │
+│         --model                       [ConvLSTMBase|ConvLSTMBaseAt  Model architecture to        │
+│                                       tn|ConvLSTMBaseBN|ConvLSTMBa  benchmark                    │
+│                                       seBNAttn|ConvLSTMDwell|ConvL  (ConvLSTMBase|ConvLSTMBaseA  │
+│                                       STMDwellAttn|ConvLSTMDwellBN  ttn|ConvLSTMBaseBN|ConvLSTM  │
+│                                       |ConvLSTMDwellBNAttn|ConvLST  BaseBNAttn|ConvLSTMDwell|Co  │
+│                                       MDwellGNAttn|ConvLSTMDwellLN  nvLSTMDwellAttn|ConvLSTMDwe  │
+│                                       Attn|ConvLSTMRemora|ConvLSTM  llBN|ConvLSTMDwellBNAttn|Co  │
+│                                       RemoraBase|ConvOnly|ResNetDw  nvLSTMDwellGNAttn|ConvLSTMD  │
+│                                       ell|SignalCNN|TCNDwell|TCNDw  wellLNAttn|ConvLSTMRemora|C  │
+│                                       ellGN|TCNDwellLN|TCNDwellRes  onvLSTMRemoraBase|ConvOnly|  │
+│                                       idual|TCNDwellResidualDwellA  ResNetDwell|SignalCNN|TCNDw  │
+│                                       ttn|TCNDwellResidualGN|TCNDw  ell|TCNDwellGN|TCNDwellLN|T  │
+│                                       ellResidualLN|TCNDwellResidu  CNDwellResidual|TCNDwellRes  │
+│                                       alLNDwellAttn|TCNDwellResidu  idualDwellAttn|TCNDwellResi  │
+│                                       alLNMotor|TCNDwellResidualMo  dualGN|TCNDwellResidualLN|T  │
+│                                       tor|TCNDwellSplitResidual|TC  CNDwellResidualLNDwellAttn|  │
+│                                       NDwellSplitResidualLN|Transf  TCNDwellResidualLNMotor|TCN  │
+│                                       ormerDwell|TransformerDwellR  DwellResidualMotor|TCNDwell  │
+│                                       esidual]                      SplitResidual|TCNDwellSplit  │
+│                                                                     ResidualLN|TransformerDwell  │
+│                                                                     |TransformerDwellResidual)   │
+│  *  -o  --output-dir                  PATH                          Directory to write           │
+│                                                                     benchmark.json (and          │
+│                                                                     trace.json if --trace)       │
+│                                                                     [required] (PATH)            │
+│         --batch-size                  INTEGER                       Batch size (INTEGER)         │
+│         --device                      [cuda|cpu]                    Device (cuda|cpu)            │
+│         --num-steps                   INTEGER                       Timed training steps         │
+│                                                                     (INTEGER)                    │
+│         --warmup-steps                INTEGER                       Warmup steps (cuDNN          │
+│                                                                     benchmark, torch.compile,    │
+│                                                                     prefetch queue) (INTEGER)    │
+│         --num-workers                 INTEGER                       DataLoader workers (0        │
+│                                                                     disables multiprocessing)    │
+│                                                                     (INTEGER)                    │
+│         --prefetch-factor             INTEGER                       DataLoader prefetch_factor   │
+│                                                                     (INTEGER)                    │
+│         --mixed-precision/--no-mixed                                Run with torch.amp autocast  │
+│         -precision                                                  + GradScaler                 │
+│         --non-blocking/--blocking                                   Use .to(device,              │
+│                                                                     non_blocking=True) for H2D   │
+│                                                                     transfers                    │
+│         --signal-len                  INTEGER                       Signal length (INTEGER)      │
+│         --kmer-len                    INTEGER                       K-mer length (INTEGER)       │
+│         --seq-encoding                [base_onehot|signal_kmer]     Sequence encoding            │
+│                                                                     (base_onehot|signal_kmer)    │
+│         --signal-mode                 [both|residual|signal]        Signal input channels        │
+│                                                                     (both|residual|signal)       │
+│         --trace/--no-trace                                          Also collect a               │
+│                                                                     torch.profiler Chrome trace  │
+│                                                                     (saved to                    │
+│                                                                     output-dir/trace.json)       │
+│         --trace-active-steps          INTEGER                       Number of active steps       │
+│                                                                     captured in the              │
+│                                                                     torch.profiler trace         │
+│                                                                     (INTEGER)                    │
+│         --model-config                FILE                          Optional JSON file with      │
+│                                                                     model hyperparameter         │
+│                                                                     overrides (e.g. {"causal":   │
+│                                                                     false}) (FILE)               │
+│         --standardize-features/--no-                                Compute per-channel feature  │
+│         standardize-features                                        mean/std over train-data     │
+│                                                                     and freeze them into the     │
+│                                                                     feature branch as an affine  │
+│                                                                     layer, same as `model        │
+│                                                                     train`'s flag.               │
+│     -h  --help                                                      Show this message and exit.  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

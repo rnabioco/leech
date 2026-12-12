@@ -1,0 +1,374 @@
+                                                                                                    
+ Usage: leech data prepare [OPTIONS]                                                                
+                                                                                                    
+ Prepare training data from POD5 and BAM files.                                                     
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --pod5                        PATH                         POD5 file with raw signal     │
+│                                                                    [required] (PATH)             │
+│  *      --bam                         PATH                         BAM file with alignments and  │
+│                                                                    mv tags [required] (PATH)     │
+│  *  -o  --output-dir                  PATH                         Output directory for          │
+│                                                                    training chunks [required]    │
+│                                                                    (PATH)                        │
+│         --spill-dir                   PATH                         Directory for the temporary   │
+│                                                                    spill files written while     │
+│                                                                    chunks are extracted          │
+│                                                                    (default: --output-dir).      │
+│                                                                    Created if missing. Point it  │
+│                                                                    at node-local $TMPDIR when    │
+│                                                                    the node has room for the     │
+│                                                                    corpus; the final .npz still  │
+│                                                                    lands in --output-dir.        │
+│                                                                    (PATH)                        │
+│         --motif                       TEXT                         Sequence motif to extract     │
+│                                                                    (e.g., "CCAGGC" for tRNA 3'   │
+│                                                                    end) (TEXT)                   │
+│         --motif-offset                INTEGER                      Offset within motif for       │
+│                                                                    focus base (0-indexed)        │
+│                                                                    (INTEGER)                     │
+│         --motif-reference             [fasta|bam]                  Where to search for motif:    │
+│                                                                    "fasta" (reference sequence,  │
+│                                                                    recommended) or "bam"         │
+│                                                                    (basecalled sequence)         │
+│                                                                    (fasta|bam)                   │
+│         --reference-fasta             PATH                         External reference FASTA      │
+│                                                                    file (if not embedded in BAM  │
+│                                                                    @SQ header) (PATH)            │
+│         --skip-motif-indels/--no-ski                               Skip reads with indels in     │
+│         p-motif-indels                                             motif region (for             │
+│                                                                    motif-reference=fasta).       │
+│                                                                    Class-selective: charged      │
+│                                                                    tRNAs carry junction indels   │
+│                                                                    far more often than           │
+│                                                                    uncharged, so this removes    │
+│                                                                    more of one class and shifts  │
+│                                                                    the class prior; see the      │
+│                                                                    per-class attrition `data     │
+│                                                                    prepare` logs.                │
+│         --require-query-mapping/--no                               Require a reference motif to  │
+│         -require-query-mapping                                     also map cleanly to query     │
+│                                                                    coordinates                   │
+│                                                                    (motif-reference=fasta,       │
+│                                                                    anchor=reference). That       │
+│                                                                    mapping is a quality gate     │
+│                                                                    whose result is discarded --  │
+│                                                                    the chunk is positioned from  │
+│                                                                    the reference through CIGAR   │
+│                                                                    interpolation -- so           │
+│                                                                    --no-require-query-mapping    │
+│                                                                    keeps reads whose motif       │
+│                                                                    basecalled badly without      │
+│                                                                    moving any chunk. Use it      │
+│                                                                    when the modification under   │
+│                                                                    study mis-calls the motif     │
+│                                                                    itself, otherwise those       │
+│                                                                    reads are dropped for         │
+│                                                                    carrying the very signal      │
+│                                                                    being measured.               │
+│                                                                    Class-selective for the same  │
+│                                                                    reason: the dropped reads     │
+│                                                                    are mostly one class (see     │
+│                                                                    the per-class attrition       │
+│                                                                    `data prepare` logs).         │
+│         --label                       TEXT                         Label identifier for this     │
+│                                                                    sample (e.g., 'Ala', 'Gly',   │
+│                                                                    'charged', 'uncharged').      │
+│                                                                    Numeric labels (0/1) are      │
+│                                                                    assigned during               │
+│                                                                    merge-and-split for pairwise  │
+│                                                                    comparisons. (TEXT)           │
+│         --min-mapq                    INTEGER                      Minimum mapping quality       │
+│                                                                    (INTEGER)                     │
+│         --train-split                 FLOAT                        Fraction of data for          │
+│                                                                    training (FLOAT)              │
+│         --val-split                   FLOAT                        Fraction of data for          │
+│                                                                    validation (FLOAT)            │
+│         --seed                        INTEGER                      Random seed for               │
+│                                                                    reproducibility (INTEGER)     │
+│         --no-split                                                 Extract chunks without        │
+│                                                                    splitting (for later          │
+│                                                                    merge-then-split workflow)    │
+│         --no-compress                                              Save uncompressed NPZ         │
+│                                                                    (faster writes, larger        │
+│                                                                    files). Useful for            │
+│                                                                    intermediate outputs that     │
+│                                                                    will be merged later.         │
+│         --workers                     INTEGER                      Number of batches in flight   │
+│                                                                    during data processing (1=no  │
+│                                                                    concurrency, >1=parallel)     │
+│                                                                    (INTEGER)                     │
+│         --chunk-size                  INTEGER                      Number of reads to process    │
+│                                                                    per worker batch (for         │
+│                                                                    parallel processing)          │
+│                                                                    (INTEGER)                     │
+│         --backend                     [auto|rust|python]           Extraction backend: "auto"    │
+│                                                                    (default, Rust when           │
+│                                                                    available and the config is   │
+│                                                                    supported), "rust" (force     │
+│                                                                    Rust, error if unavailable),  │
+│                                                                    "python" (force the worker    │
+│                                                                    pool). Both backends produce  │
+│                                                                    identical chunks, so this     │
+│                                                                    only changes throughput —     │
+│                                                                    use it to compare the two on  │
+│                                                                    your own data.                │
+│                                                                    (auto|rust|python)            │
+│         --base-justify                [start|center|end]           Where to center signal chunk  │
+│                                                                    within the focus base:        │
+│                                                                    "start" (first sample),       │
+│                                                                    "center" (midpoint,           │
+│                                                                    default), or "end" (last      │
+│                                                                    sample, useful for 3'         │
+│                                                                    modifications)                │
+│                                                                    (start|center|end)            │
+│         --feature-start               INTEGER                      Feature window start as       │
+│                                                                    signed offset from focus      │
+│                                                                    base. Negative=left, 0=at     │
+│                                                                    focus. Default:               │
+│                                                                    -kmer_context (-5).           │
+│                                                                    (INTEGER)                     │
+│         --feature-end                 INTEGER                      Feature window end as signed  │
+│                                                                    offset from focus base        │
+│                                                                    (inclusive). Default:         │
+│                                                                    kmer_context (5). E.g.,       │
+│                                                                    --feature-start 0             │
+│                                                                    --feature-end 20 for          │
+│                                                                    right-only. CAUTION: where    │
+│                                                                    the classes differ by         │
+│                                                                    library chemistry (adapters   │
+│                                                                    that diverge downstream of    │
+│                                                                    the focus base), a long       │
+│                                                                    window stores the divergent   │
+│                                                                    sequence and lets a model     │
+│                                                                    read the label from it;       │
+│                                                                    declare the divergence with   │
+│                                                                    --label-divergence-position   │
+│                                                                    and leech refuses such a      │
+│                                                                    window. (INTEGER)             │
+│         --chemistry                   [rna004|dna-r10|custom]      Sequencing chemistry; sets    │
+│                                                                    --no-reverse-signal /         │
+│                                                                    --refine-signal-map /         │
+│                                                                    --kmer-table together.        │
+│                                                                    rna004: reversed signal,      │
+│                                                                    refinement with the bundled   │
+│                                                                    RNA004 table. dna-r10:        │
+│                                                                    forward signal, no            │
+│                                                                    refinement (refinement needs  │
+│                                                                    --kmer-table). custom: your   │
+│                                                                    flags; refinement needs       │
+│                                                                    --kmer-table. Omitted:        │
+│                                                                    legacy direct-RNA defaults,   │
+│                                                                    with a warning when they are  │
+│                                                                    relied on implicitly.         │
+│                                                                    (rna004|dna-r10|custom)       │
+│         --no-reverse-signal                                        Do NOT reverse the raw        │
+│                                                                    signal. By default, signal    │
+│                                                                    is reversed for direct RNA    │
+│                                                                    sequencing (POD5 stores       │
+│                                                                    3'→5', basecaller expects     │
+│                                                                    5'→3'). Use this flag for     │
+│                                                                    DNA data.                     │
+│         --anchor                      [basecall|reference]         Anchor mode: "reference"      │
+│                                                                    (default) uses ref sequence   │
+│                                                                    + ref->signal mapping via     │
+│                                                                    CIGAR, "basecall" uses        │
+│                                                                    basecalled sequence           │
+│                                                                    (basecall|reference)          │
+│         --signal-norm                 [median_mad|zscore|quantile  Signal normalization method   │
+│                                       |pa_scaling]                 (median_mad|zscore|quantile|  │
+│                                                                    pa_scaling)                   │
+│         --pa-mean                     FLOAT                        Global shift for pa_scaling   │
+│                                                                    normalization (from           │
+│                                                                    basecaller model) (FLOAT)     │
+│         --pa-stdev                    FLOAT                        Global scale for pa_scaling   │
+│                                                                    normalization (from           │
+│                                                                    basecaller model) (FLOAT)     │
+│         --refine-signal-map/--no-ref                               Apply signal map refinement   │
+│         ine-signal-map                                             using kmer level tables       │
+│                                                                    (default: enabled). Use       │
+│                                                                    --no-refine-signal-map for    │
+│                                                                    DNA data.                     │
+│         --kmer-table                  PATH                         Path to kmer level table for  │
+│                                                                    signal map refinement (e.g.,  │
+│                                                                    rna004_9mer_levels.txt)       │
+│                                                                    (PATH)                        │
+│         --scale-iters                 INTEGER                      Signal map refinement         │
+│                                                                    iterations: -1=no             │
+│                                                                    refinement, 0=one round of    │
+│                                                                    banded DP, >0=N rounds with   │
+│                                                                    rescaling (INTEGER)           │
+│         --signal-context              INTEGER...                   Asymmetric signal context     │
+│                                                                    window as LEFT RIGHT (raw     │
+│                                                                    samples). E.g.,               │
+│                                                                    --signal-context 90 450.      │
+│                                                                    Default: symmetric (225,      │
+│                                                                    225)                          │
+│                                                                    (DEFAULT_SIGNAL_CONTEXT).     │
+│                                                                    Mutually exclusive with       │
+│                                                                    --signal-context-bases.       │
+│                                                                    (INTEGER...)                  │
+│         --signal-context-bases        INTEGER...                   Base-defined signal context   │
+│                                                                    window as L R bases relative  │
+│                                                                    to the focus base (e.g.,      │
+│                                                                    --signal-context-bases 8      │
+│                                                                    24). The window is cut at     │
+│                                                                    the base-to-signal map        │
+│                                                                    positions of offsets -L and   │
+│                                                                    +R (inclusive) so two reads   │
+│                                                                    at different translocation    │
+│                                                                    speeds read the same BASES    │
+│                                                                    of context, then              │
+│                                                                    padded/centre-cropped to a    │
+│                                                                    fixed --signal-len. Mutually  │
+│                                                                    exclusive with                │
+│                                                                    --signal-context.             │
+│                                                                    (INTEGER...)                  │
+│         --signal-len                  INTEGER                      Fixed emitted signal length   │
+│                                                                    for --signal-context-bases.   │
+│                                                                    Default: (L + R + 1) * 36     │
+│                                                                    samples/base (a conservative  │
+│                                                                    slow-read rate, so a typical  │
+│                                                                    read pads rather than         │
+│                                                                    centre-crops). Ignored        │
+│                                                                    without                       │
+│                                                                    --signal-context-bases.       │
+│                                                                    (INTEGER)                     │
+│         --focus-tsv                   PATH                         TSV with columns `read_id`,   │
+│                                                                    `label_int`, `anchor_sample`  │
+│                                                                    for per-read labeling +       │
+│                                                                    externally-anchored chunk     │
+│                                                                    extraction. When set, only    │
+│                                                                    reads listed in the TSV are   │
+│                                                                    kept; each gets its own       │
+│                                                                    numeric label and exactly     │
+│                                                                    one chunk centered at the     │
+│                                                                    given signal-sample offset    │
+│                                                                    (via the read's move-table).  │
+│                                                                    Skips motif search entirely.  │
+│                                                                    Intended for pipelines that   │
+│                                                                    pre-detect a region of        │
+│                                                                    interest (e.g. adapter        │
+│                                                                    midpoint) per read. (PATH)    │
+│         --recover-softclip-signal/--                               In ref-anchored mode, fill    │
+│         no-recover-softclip-signal                                 chunk samples that extend     │
+│                                                                    past the aligned region with  │
+│                                                                    real soft-clipped signal      │
+│                                                                    instead of zeros. Default     │
+│                                                                    off preserves                 │
+│                                                                    Remora-compatible behavior.   │
+│                                                                    Enabling it forces the        │
+│                                                                    Python backend at any         │
+│                                                                    --workers value (the Rust     │
+│                                                                    extraction path does not      │
+│                                                                    implement it), which costs    │
+│                                                                    throughput but not            │
+│                                                                    correctness.                  │
+│         --mask-seq-side               [left|right]                 Blank ('N') sequence-branch   │
+│                                                                    bases strictly to this side   │
+│                                                                    (5'/left or 3'/right) of the  │
+│                                                                    focus base, in both the       │
+│                                                                    base_onehot k-mer window and  │
+│                                                                    the signal_kmer context —     │
+│                                                                    the focus base itself is      │
+│                                                                    never masked. Use so a        │
+│                                                                    feature+signal model cannot   │
+│                                                                    read tRNA-body identity       │
+│                                                                    through acceptor-stem bases   │
+│                                                                    upstream of a 3'-end motif    │
+│                                                                    (leech#256). Baked into the   │
+│                                                                    corpus now; predict reads     │
+│                                                                    mask_seq_side back out of     │
+│                                                                    the model's config and        │
+│                                                                    applies it to live chunks     │
+│                                                                    automatically. Forces the     │
+│                                                                    Python extraction path        │
+│                                                                    (unsupported in Rust).        │
+│                                                                    (left|right)                  │
+│         --feature-channels            TEXT                         Comma-separated               │
+│                                                                    feature-channel names         │
+│                                                                    selecting and ordering the    │
+│                                                                    corpus's feature rows (e.g.   │
+│                                                                    'dwell,dwell_log,level_mean,  │
+│                                                                    level_skew'), or the single   │
+│                                                                    word 'all' for every known    │
+│                                                                    channel (the historical       │
+│                                                                    twelve plus                   │
+│                                                                    level_skew/level_kurtosis/dw  │
+│                                                                    ell_rel) -- prepare once      │
+│                                                                    with 'all' and pick a subset  │
+│                                                                    later with 'model train       │
+│                                                                    --feature-channels', instead  │
+│                                                                    of re-preparing per ablation  │
+│                                                                    arm. Default: the historical  │
+│                                                                    twelve (dwell, dwell_log,     │
+│                                                                    dwell_mean, dwell_std,        │
+│                                                                    dwell_ratio, level_mean,      │
+│                                                                    level_median, level_std,      │
+│                                                                    level_range, kmer_expected,   │
+│                                                                    kmer_residual,                │
+│                                                                    kmer_residual_abs), so        │
+│                                                                    omitting this reproduces      │
+│                                                                    every corpus prepared before  │
+│                                                                    this flag existed             │
+│                                                                    byte-identically. Recorded    │
+│                                                                    in prepare_config.json as     │
+│                                                                    the expanded list (never the  │
+│                                                                    word 'all'); carried into     │
+│                                                                    the trained model's           │
+│                                                                    config.json; 'leech predict'  │
+│                                                                    extracts exactly that list.   │
+│                                                                    Both extraction backends      │
+│                                                                    honor it. Unknown names are   │
+│                                                                    refused before any read is    │
+│                                                                    touched. (TEXT)               │
+│         --label-quality-table         FILE                         TSV/CSV (optionally .gz) or   │
+│                                                                    Parquet with read_id and      │
+│                                                                    label_quality columns.        │
+│                                                                    Stamps a numeric              │
+│                                                                    label_quality on every chunk  │
+│                                                                    of each read (higher =        │
+│                                                                    better; leech does not        │
+│                                                                    estimate it). Recorded as a   │
+│                                                                    number, never a keep flag,    │
+│                                                                    so 'model train               │
+│                                                                    --min-label-quality' can      │
+│                                                                    sweep the gate (issue #398).  │
+│                                                                    Reads the table does not      │
+│                                                                    carry are unscored; coverage  │
+│                                                                    is logged. (FILE)             │
+│         --label-divergence-position   INTEGER RANGE [x>=0]         0-based position, counted     │
+│                                                                    from the first base of        │
+│                                                                    --motif, where the            │
+│                                                                    label-defining sequence       │
+│                                                                    starts (e.g. where two        │
+│                                                                    adapters stop sharing a       │
+│                                                                    common arm). Leech derives    │
+│                                                                    the focus-relative D = P -    │
+│                                                                    --motif-offset and refuses a  │
+│                                                                    window in which any stored    │
+│                                                                    input (features, k-mer        │
+│                                                                    feature channels, raw         │
+│                                                                    signal, signal residual,      │
+│                                                                    sequence) can carry the       │
+│                                                                    identity of a base at +D or   │
+│                                                                    beyond. Requires --motif;     │
+│                                                                    not valid with --focus-tsv.   │
+│                                                                    Recorded in                   │
+│                                                                    prepare_config.json as        │
+│                                                                    `label_divergence`.           │
+│                                                                    Sample-defined signal         │
+│                                                                    windows are bounded assuming  │
+│                                                                    a read no faster than 24      │
+│                                                                    samples/base;                 │
+│                                                                    --signal-context-bases is     │
+│                                                                    exact. (INTEGER RANGE x>=0)   │
+│         --allow-window-past-diverge…                               Proceed although the window   │
+│                                                                    reaches                       │
+│                                                                    --label-divergence-position.  │
+│                                                                    The corpus is recorded with   │
+│                                                                    status 'override', which      │
+│                                                                    every downstream metrics      │
+│                                                                    table reports.                │
+│     -h  --help                                                     Show this message and exit.   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,21 @@
+                                                                                                    
+ Usage: leech model [OPTIONS] COMMAND [ARGS]...                                                     
+                                                                                                    
+ Train and optimize models.                                                                         
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  -h  --help  Show this message and exit.                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│  train                Train a model on prepared data.                                            │
+│  train-crf            Train a CTC-CRF sequence model on a...                                     │
+│  optimize             Optimize model hyperparameters using grid...                               │
+│  benchmark            Benchmark one training step: per-phase...                                  │
+│  calibrate            Learn post-hoc calibration on the...                                       │
+│  bundle               Bundle trained models into a single...                                     │
+│  bundle-info          Display metadata from a model bundle.                                      │
+│  export               Export a trained model as a standalone file.                               │
+│  release              Publish a model bundle to GitHub Releases.                                 │
+│  list                 Browse available model releases on GitHub.                                 │
+│  fetch                Download a model bundle from GitHub Releases.                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

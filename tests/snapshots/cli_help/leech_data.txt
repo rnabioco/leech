@@ -1,0 +1,12 @@
+                                                                                                    
+ Usage: leech data [OPTIONS] COMMAND [ARGS]...                                                      
+                                                                                                    
+ Prepare and process training data from POD5/BAM files.                                             
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  -h  --help  Show this message and exit.                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│  prepare          Prepare training data from POD5 and BAM...                                     │
+│  merge            Merge multiple chunk files and split at...                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

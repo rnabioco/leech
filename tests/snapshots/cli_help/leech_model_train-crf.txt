@@ -1,0 +1,53 @@
+                                                                                                    
+ Usage: leech model train-crf [OPTIONS]                                                             
+                                                                                                    
+ Train a CTC-CRF sequence model on a prepared corpus.                                               
+ Unlike `model train`, which fits a classifier, this fits a model that emits a SEQUENCE: a CRF      
+ whose Viterbi traceback produces one base per move.                                                
+ The model cannot emit the first `state_len` bases of its target — they only                        
+ fix the initial state — so a target of length L decodes to L - state_len                           
+ bases at ANY window width. Widening the window does not lengthen the decode.                       
+                                                                                                    
+                                                                                                    
+ Writes model.pt and model.json. The sidecar carries the standardisation constants, which are in    
+ neither the architecture config nor the checkpoint, so anything downstream that ignores it decodes 
+ silently worse.                                                                                    
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --corpus          PATH             Corpus stem — reads <corpus>_X.npy and                │
+│                                            <corpus>_meta.npz [required] (PATH)                   │
+│     -o  --output-dir      PATH             Where to write model.pt and model.json (omit to       │
+│                                            train without saving) (PATH)                          │
+│         --config          PATH             Architecture TOML  (PATH)                             │
+│         --epochs          INTEGER          32, not 16: a longer target is under-trained at 16    │
+│                                            and measures ~1.2pp worse than it is [default: 32]    │
+│                                            (INTEGER)                                             │
+│         --batch-size      INTEGER          [default: 256] (INTEGER)                              │
+│         --lr              FLOAT            [default: 0.002] (FLOAT)                              │
+│         --weight-decay    FLOAT            [default: 1e-05] (FLOAT)                              │
+│         --max-grad-norm   FLOAT            [default: 2.0] (FLOAT)                                │
+│         --seed            INTEGER          Fixes the split, the weight init and the batch order  │
+│                                            together [default: 0] (INTEGER)                       │
+│         --gate/--no-gate                   Apply the label-quality gate. --no-gate is a          │
+│                                            deliberate opt-out: on one panel, gating moved        │
+│                                            accuracy from 0.875 to 0.97 [default: gate]           │
+│         --min-score       FLOAT            [default: 66.0] (FLOAT)                               │
+│         --min-margin      FLOAT            [default: 5.0] (FLOAT)                                │
+│         --min-coverage    FLOAT            Refuse to gate a corpus scored below this fraction —  │
+│                                            an unscored read cannot pass, so it is dropped        │
+│                                            silently [default: 0.9] (FLOAT)                       │
+│         --test-frac       FLOAT            Only used when the corpus carries no split, or with   │
+│                                            --resplit [default: 0.1] (FLOAT)                      │
+│         --resplit                          Ignore the corpus's own split and seed a new one      │
+│         --holdout-batch   TEXT             Train on every batch but this one and test on it      │
+│                                            (prefix match). The honest generalisation number      │
+│                                            when classes are crossed with batch (TEXT)            │
+│         --chunk           INTEGER          Window samples  (INTEGER)                             │
+│         --target-len      INTEGER          Target nt  (INTEGER)                                  │
+│         --select-tol      FLOAT            Ship the best epoch instead of the last when the      │
+│                                            last is worse by more than this. A divergence         │
+│                                            detector, not a ranking [default: 0.25] (FLOAT)       │
+│         --always-final                     Always ship the last epoch, disabling --select-tol    │
+│         --device          [auto|cuda|cpu]  [default: auto] (auto|cuda|cpu)                       │
+│     -h  --help                             Show this message and exit.                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

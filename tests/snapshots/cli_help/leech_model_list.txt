@@ -1,0 +1,10 @@
+                                                                                                    
+ Usage: leech model list [OPTIONS]                                                                  
+                                                                                                    
+ Browse available model releases on GitHub.                                                         
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│      --repo   TEXT     GitHub repo (owner/repo). Default: origin (TEXT)                          │
+│      --limit  INTEGER  Maximum releases to show (INTEGER)                                        │
+│  -h  --help            Show this message and exit.                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
