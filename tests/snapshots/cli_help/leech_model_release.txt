@@ -1,0 +1,12 @@
+                                                                                                    
+ Usage: leech model release [OPTIONS]                                                               
+                                                                                                    
+ Publish a model bundle to GitHub Releases.                                                         
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --spec       PATH  YAML release spec file [required] (PATH)                              │
+│         --dry-run          Preview without publishing                                            │
+│         --overwrite        Delete existing release with same tag first                           │
+│         --repo       TEXT  GitHub repo (owner/repo). Default: origin (TEXT)                      │
+│     -h  --help             Show this message and exit.                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

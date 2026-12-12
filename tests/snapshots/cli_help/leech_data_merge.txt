@@ -1,0 +1,69 @@
+                                                                                                    
+ Usage: leech data merge [OPTIONS]                                                                  
+                                                                                                    
+ Merge multiple chunk files and split at read level to prevent data leakage.                        
+ This command implements the correct workflow for multi-sample datasets: 1. Merge all chunks from   
+ different samples 2. Split merged data at the READ level into train/val/test                       
+ This prevents data leakage that can occur when splitting each sample independently and then        
+ merging the splits.                                                                                
+ Examples:                                                                                          
+     # Pairwise comparison with single labels                                                       
+     leech data merge -i Ala=ala.npz -i Gly=gly.npz -o merged/                                      
+     # Multi-label comparison (chemical properties)                                                 
+     leech data merge -i basic=lys.npz -i basic=arg.npz -i acidic=asp.npz -o merged/                
+     # Batch processing from TSV spec                                                               
+     leech data merge -i chunks/dir1 -i chunks/dir2 --comparison-spec spec.tsv -o merged/           
+     # 5-fold cross-validation                                                                      
+     leech data merge -i Ala=ala.npz -i Gly=gly.npz -o kfold/ --k-fold 5                            
+     # Split by isodecoder (group-level split)                                                      
+     leech data merge -i Ala=ala.npz -i Gly=gly.npz -o merged/ --split-by reference_names           
+     # Reuse an earlier merge's read assignment (compare arms on the same reads)                    
+     leech data merge -i Ala=ala_k0.npz -i Gly=gly_k0.npz -o merged_k0/ --split-from merged/        
+     # Hold out a whole sequencing run as the test split                                            
+     leech data merge -i Cys=cys_r1.npz -i Cys=cys_r2.npz -i Ala=ala.npz -o merged/ \               
+         --split-by run_id --holdout-run <acquisition_id>                                           
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *  -i  --input-chunks              TEXT       Input chunk files with labels. Format:            │
+│                                                label=file.npz (e.g., -i Ala=ala.npz -i           │
+│                                                Gly=gly.npz or -i basic=lys.npz -i basic=arg.npz  │
+│                                                -i acidic=asp.npz) [required] (TEXT)              │
+│  *  -o  --output-dir                PATH       Output directory for split chunks [required]      │
+│                                                (PATH)                                            │
+│         --train-split               FLOAT      Fraction of reads for training (FLOAT)            │
+│         --val-split                 FLOAT      Fraction of reads for validation (FLOAT)          │
+│         --seed                      INTEGER    Random seed for reproducibility (INTEGER)         │
+│         --k-fold                    INTEGER    Number of cross-validation folds. When > 1,       │
+│                                                creates k-fold splits instead of a single         │
+│                                                train/val/test split. Must be >= 3 when used.     │
+│                                                (INTEGER)                                         │
+│         --comparison-spec           PATH       TSV file with comparison specifications (4        │
+│                                                columns: meta_label1, label_set1, meta_label2,    │
+│                                                label_set2). When provided, input-chunks should   │
+│                                                be directories. (PATH)                            │
+│         --split-by                  TEXT       NPZ field name to split by group instead of by    │
+│                                                read (e.g., 'reference_names'). All reads         │
+│                                                sharing a group value are assigned to the same    │
+│                                                split. 'run_id' holds out whole sequencing runs   │
+│                                                as the test split (see --holdout-run). (TEXT)     │
+│         --holdout-run               TEXT       Run id (POD5 acquisition id) to hold out          │
+│                                                entirely as the test split; repeatable. Implies   │
+│                                                --split-by run_id. Without it, --split-by run_id  │
+│                                                picks one run per class. Refuses a class with     │
+│                                                fewer than 2 runs unless                          │
+│                                                --allow-single-run-classes is given. (TEXT)       │
+│         --allow-single-run-classes             With a run-held-out split, split a class that     │
+│                                                has fewer than 2 runs at read level (run-level    │
+│                                                effects are then NOT controlled for that class)   │
+│                                                instead of refusing.                              │
+│         --split-from                DIRECTORY  Directory of an earlier merge                     │
+│                                                (train/val/test.npz). Reproduces its read-level   │
+│                                                assignment instead of drawing a new one, so arms  │
+│                                                compare on identical read sets. Reads absent      │
+│                                                from it are dropped (counted per input in the     │
+│                                                log) and merge_provenance.json records the        │
+│                                                source. Not compatible with --k-fold,             │
+│                                                --comparison-spec, --split-by or --holdout-run.   │
+│                                                (DIRECTORY)                                       │
+│     -h  --help                                 Show this message and exit.                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

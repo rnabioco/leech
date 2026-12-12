@@ -1,0 +1,9 @@
+                                                                                                    
+ Usage: leech model bundle-info [OPTIONS]                                                           
+                                                                                                    
+ Display metadata from a model bundle.                                                              
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --bundle  PATH  Path to bundle .pt file [required] (PATH)                                │
+│     -h  --help          Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

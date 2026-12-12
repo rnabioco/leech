@@ -1,0 +1,32 @@
+                                                                                                    
+ Usage: leech eval test [OPTIONS]                                                                   
+                                                                                                    
+ Test a trained model on a holdout test set.                                                        
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│  *      --model                               PATH        Trained model file (.pt) [required]    │
+│                                                           (PATH)                                 │
+│  *      --test-data                           PATH        Test dataset config (JSON) [required]  │
+│                                                           (PATH)                                 │
+│  *  -o  --output                              PATH        Output metrics file (JSON) [required]  │
+│                                                           (PATH)                                 │
+│         --device                              [cuda|cpu]  Device for inference (cuda|cpu)        │
+│         --batch-size                          INTEGER     Batch size for evaluation (default:    │
+│                                                           512) (INTEGER)                         │
+│         --num-workers                         INTEGER     DataLoader workers (0=auto: up to 8    │
+│                                                           on GPU, capped by CPUs; 0 on CPU)      │
+│                                                           (INTEGER)                              │
+│         --emit-scores                         PATH        Also write per-chunk scores            │
+│                                                           (read_ids, labels, probs) to this      │
+│                                                           .npz. The metrics JSON summarises one  │
+│                                                           threshold; these are what any other    │
+│                                                           question needs. (PATH)                 │
+│         --mixed-precision/--no-mixed-precisi              Autocast the forward pass on CUDA.     │
+│         on                                                Off by default, matching predict       │
+│                                                           (which never autocasts) -- opt in      │
+│                                                           explicitly (#264).                     │
+│         --no-compile                                      Disable torch.compile (same            │
+│                                                           auto-skip-below-threshold gate as      │
+│                                                           predict).                              │
+│     -h  --help                                            Show this message and exit.            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
