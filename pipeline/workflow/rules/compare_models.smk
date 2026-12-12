@@ -293,6 +293,7 @@ rule reprepare_chunks_optimized_architecture:
         feature_channels_arg=build_feature_channels_arg(),
         spill_dir_arg=build_spill_dir_arg(),
         divergence_arg=build_divergence_arg(),
+        chemistry_arg=build_chemistry_arg(),
     shell:
         """
         LEFT=$(uv run python -c "import json; print(json.load(open('{input.best_params}'))['left_context'])")
@@ -318,6 +319,7 @@ rule reprepare_chunks_optimized_architecture:
             {params.feature_channels_arg} \
             {params.spill_dir_arg} \
             {params.divergence_arg} \
+            {params.chemistry_arg} \
             --workers {params.workers} \
             --chunk-size {params.chunk_size} \
             --signal-context "$LEFT" "$RIGHT" \

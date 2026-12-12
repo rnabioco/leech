@@ -94,6 +94,7 @@ def handle_prepare(
     feature_start: int | None = None,
     feature_end: int | None = None,
     reverse_signal: bool = True,
+    chemistry: str | None = None,
     anchor: str = "reference",
     signal_norm: str = "median_mad",
     pa_mean: float | None = None,
@@ -212,6 +213,12 @@ def handle_prepare(
 
     if signal_context_bases is not None and signal_context is not None:
         raise ValueError("--signal-context and --signal-context-bases are mutually exclusive")
+
+    # Chemistry guard (issue #148): contradictions and a missing level table
+    # fail here; the implicit direct-RNA defaults warn.
+    from leech.chemistry import enforce_chemistry
+
+    kmer_table = enforce_chemistry(chemistry, reverse_signal, refine_signal_map, kmer_table)
 
     resolved_signal_len: int | None = None
     if signal_context_bases is not None:
@@ -397,6 +404,7 @@ def handle_prepare(
         ),
         reference_fasta=reference_fasta,
         label_divergence=label_divergence_block,
+        chemistry=chemistry,
     )
 
     # Write preparation config sidecar for downstream provenance

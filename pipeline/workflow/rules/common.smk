@@ -359,6 +359,26 @@ def build_spill_dir_arg():
     return f"--spill-dir {spill}" if spill else ""
 
 
+def build_chemistry_arg():
+    """Render `--chemistry <name>` from config `chemistry`, or "" when unset.
+
+    One of rna004, dna-r10, custom (rnabioco/leech#148). It sets signal
+    reversal and refinement together, so a DNA run no longer gets RNA defaults
+    silently. Unset renders nothing: `data prepare` keeps the legacy direct-RNA
+    behaviour and warns that it is assuming it. A `--kmer-table` has no config
+    key here, so dna-r10 runs without refinement and `custom` refinement is
+    unavailable through the pipeline.
+    """
+    chemistry = config.get("chemistry", None)
+    if not chemistry:
+        return ""
+    if chemistry not in ("rna004", "dna-r10", "custom"):
+        raise WorkflowError(
+            f"config 'chemistry' must be one of rna004, dna-r10, custom; got {chemistry!r}"
+        )
+    return f"--chemistry {chemistry}"
+
+
 def build_divergence_arg():
     """Render the label-divergence flags from config, or "" when it is null.
 

@@ -116,6 +116,7 @@ rule ablation_prepare_chunks:
         label_arg=lambda wildcards: build_label_arg(wildcards),
         signal_context_arg=build_signal_context_arg(),
         divergence_arg=build_divergence_arg(),
+        chemistry_arg=build_chemistry_arg(),
     shell:
         """
         uv run leech data prepare \
@@ -130,6 +131,7 @@ rule ablation_prepare_chunks:
             {params.label_arg} \
             {params.signal_context_arg} \
             {params.divergence_arg} \
+            {params.chemistry_arg} \
             --feature-channels all \
             --workers {params.workers} \
             --chunk-size {params.chunk_size} \

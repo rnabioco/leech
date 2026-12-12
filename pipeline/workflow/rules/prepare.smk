@@ -41,6 +41,7 @@ rule prepare_chunks:
         feature_channels_arg=build_feature_channels_arg(),
         spill_dir_arg=build_spill_dir_arg(),
         divergence_arg=build_divergence_arg(),
+        chemistry_arg=build_chemistry_arg(),
         slurm_extra="",  # No GPU needed for data preparation
     shell:
         """
@@ -58,6 +59,7 @@ rule prepare_chunks:
             {params.feature_channels_arg} \
             {params.spill_dir_arg} \
             {params.divergence_arg} \
+            {params.chemistry_arg} \
             --workers {params.workers} \
             --chunk-size {params.chunk_size} \
             --no-split \

@@ -187,6 +187,9 @@ class PrepareConfig:
     #: prepare_config.json["label_divergence"].
     label_divergence: dict | None = None
 
+    #: Declared sequencing chemistry (``--chemistry``), or None when not declared (#148).
+    chemistry: str | None = None
+
     def to_dict(self) -> dict:
         """Serialize to a JSON-safe dict (excludes non-serializable fields)."""
         kmer_table_sha256: str | None = None
@@ -199,6 +202,7 @@ class PrepareConfig:
 
         return {
             "anchor": self.signal.anchor,
+            "chemistry": self.chemistry,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,
             "refine_signal_map": self.signal.refine_signal_map,
