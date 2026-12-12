@@ -239,6 +239,18 @@ def _architecture_config(config: dict) -> dict:
     return arch
 
 
+def _named_params(cls: type) -> set[str]:
+    """Names of ``cls``'s explicit constructor parameters (no self, *args, **kwargs)."""
+    skip = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+    return {n for n, p in inspect.signature(cls).parameters.items() if p.kind not in skip}
+
+
+def _accepts_var_keyword(cls: type) -> bool:
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in inspect.signature(cls).parameters.values()
+    )
+
+
 def _instantiate_model(config: dict) -> nn.Module:
     """Instantiate a model from a config dict, filtering to valid constructor params.
 
@@ -256,23 +268,18 @@ def _instantiate_model(config: dict) -> nn.Module:
     }
 
     model_class = MODEL_REGISTRY[model_name]
-    sig = inspect.signature(model_class)
-    has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-    if has_var_keyword:
-        # Constructor accepts **kwargs (e.g. TransformerDwellResidual) — resolve params from
-        # the parent class that actually defines the signature
+    valid_params = _named_params(model_class)
+    if _accepts_var_keyword(model_class):
+        # Constructor forwards **kwargs (e.g. TransformerDwellResidual, ConvLSTMRemoraBase):
+        # also accept the first parent whose signature is explicit. Stop before ``object``,
+        # and skip BaseModel / nn.Module, which are themselves ``**kwargs`` and would
+        # otherwise fall through to ``object`` and drop every config kwarg.
         for base in model_class.__mro__[1:]:
-            base_sig = inspect.signature(base)
-            if not any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in base_sig.parameters.values()
-            ):
-                valid_params = set(base_sig.parameters.keys()) - {"self"}
+            if base is object:
                 break
-        else:
-            valid_params = set(sig.parameters.keys()) - {"self"}
-        filtered_kwargs = {k: v for k, v in model_kwargs.items() if k in valid_params}
-    else:
-        valid_params = set(sig.parameters.keys()) - {"self"}
-        filtered_kwargs = {k: v for k, v in model_kwargs.items() if k in valid_params}
+            if not _accepts_var_keyword(base):
+                valid_params |= _named_params(base)
+                break
+    filtered_kwargs = {k: v for k, v in model_kwargs.items() if k in valid_params}
 
     return get_model(model_name, signal_len=signal_len, kmer_len=kmer_len, **filtered_kwargs)

@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from leech.model_loading import resolve_dwell_template_path
+from leech.model_loading import _instantiate_model, resolve_dwell_template_path
 
 
 class TestResolveDwellTemplatePath:
@@ -87,3 +87,34 @@ class TestResolveDwellTemplatePath:
         resolved = resolve_dwell_template_path(config, None)
 
         assert resolved.resolve() == table_path.resolve()
+
+
+class TestInstantiateModelKwargs:
+    """#479: models whose constructor takes ``**kwargs`` must still receive
+    their own named config params (previously every kwarg was dropped, so a
+    non-default ``num_out`` rebuilt a 2-output model).
+    """
+
+    @pytest.mark.parametrize(
+        ("model_name", "extra"),
+        [
+            ("ConvLSTMRemoraBase", {"size": 16}),
+            ("SignalCNN", {"channels": 8}),
+        ],
+    )
+    def test_round_trip_preserves_num_out(self, model_name, extra):
+        config = {
+            "model_name": model_name,
+            "signal_len": 64,
+            "kmer_len": 9,
+            "num_out": 5,
+            **extra,
+        }
+        model = _instantiate_model(config)
+        assert model.num_out == 5
+        rebuilt = _instantiate_model(config)
+        assert {k: v.shape for k, v in model.state_dict().items()} == {
+            k: v.shape for k, v in rebuilt.state_dict().items()
+        }
+        # Final layer width follows num_out, not the default of 2.
+        assert max(v.shape[0] for k, v in model.state_dict().items() if k.endswith("weight")) >= 5
