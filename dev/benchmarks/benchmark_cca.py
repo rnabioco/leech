@@ -8,21 +8,21 @@ Runs both tools on the same reads and compares:
 
 Usage:
     # Quick test (1000 reads)
-    uv run python benchmarks/benchmark_cca.py \
+    uv run python dev/benchmarks/benchmark_cca.py \
         --pod5 /path/to/sample.pod5 \
         --bam /path/to/sample.tagged.bam \
         --model /path/to/cca_classifier.pt \
         --num-reads 1000
 
     # Full benchmark
-    uv run python benchmarks/benchmark_cca.py \
+    uv run python dev/benchmarks/benchmark_cca.py \
         --pod5 /path/to/sample.pod5 \
         --bam /path/to/sample.tagged.bam \
         --model /path/to/cca_classifier.pt \
         --num-reads 50000 --workers 4
 
     # Use defaults from a local pipeline dir (set LEECH_PIPELINE_DIR)
-    uv run python benchmarks/benchmark_cca.py --num-reads 10000
+    uv run python dev/benchmarks/benchmark_cca.py --num-reads 10000
 """
 
 import argparse

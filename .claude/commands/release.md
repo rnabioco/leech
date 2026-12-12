@@ -48,16 +48,16 @@ If found, ask user what to do:
 
 ## Phase 3: Changelog Generation
 
-CHANGELOG.md is assembled from `changelog.d/` fragments by
-[towncrier](https://towncrier.readthedocs.io/) — see `changelog.d/README.md`.
+CHANGELOG.md is assembled from `.changelog/` fragments by
+[towncrier](https://towncrier.readthedocs.io/) — see `.changelog/README.md`.
 Individual PRs no longer hand-edit `CHANGELOG.md`; this phase renders what
 they left behind.
 
-1. **Check for uncategorized changes**: `git log --oneline --no-decorate $(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)..HEAD` against the fragments present in `changelog.d/` (ignoring `.gitkeep` and `README.md`) — if a merged PR that should be user-visible has no fragment, add one now (`changelog.d/<PR#>.<type>.md`) before building, since towncrier only renders what's there.
+1. **Check for uncategorized changes**: `git log --oneline --no-decorate $(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)..HEAD` against the fragments present in `.changelog/` (ignoring `.gitkeep` and `README.md`) — if a merged PR that should be user-visible has no fragment, add one now (`.changelog/<PR#>.<type>.md`) before building, since towncrier only renders what's there.
 
 2. **Preview**: `uv run towncrier build --version X.Y.Z --draft` prints the rendered section without writing anything — review it.
 
-3. **Fold in the pre-migration `[Unreleased]` section, if still present**: entries written by hand before the changelog.d migration land in this release too. Move their content into the appropriate `changelog.d/<PR#>.<type>.md` fragments (or merge them into the rendered output directly after the build) rather than losing them, then remove the stale `[Unreleased]` heading. This is a one-time step — once it's gone, skip this.
+3. **Fold in the pre-migration `[Unreleased]` section, if still present**: entries written by hand before the changelog.d migration land in this release too. Move their content into the appropriate `.changelog/<PR#>.<type>.md` fragments (or merge them into the rendered output directly after the build) rather than losing them, then remove the stale `[Unreleased]` heading. This is a one-time step — once it's gone, skip this.
 
 4. **Build**: `uv run towncrier build --version X.Y.Z --date YYYY-MM-DD --yes` inserts a new `## [X.Y.Z] - YYYY-MM-DD` section at the marker (`<!-- towncrier release notes start -->`) in `CHANGELOG.md` and deletes the fragments it consumed.
 
@@ -128,7 +128,7 @@ Wait for user confirmation before proceeding.
 
 ## Phase 7: Release Finalization
 
-1. **Stage all changes**: `git add pyproject.toml rust/Cargo.toml rust/Cargo.lock CHANGELOG.md changelog.d/ uv.lock [any other updated files]` (the `changelog.d/` fragments consumed by the build are deletions — `git add` picks those up)
+1. **Stage all changes**: `git add pyproject.toml rust/Cargo.toml rust/Cargo.lock CHANGELOG.md .changelog/ uv.lock [any other updated files]` (the `.changelog/` fragments consumed by the build are deletions — `git add` picks those up)
 2. **Create commit**: `git commit -m "chore: release vX.Y.Z"`
 3. **Create annotated tag**: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`
 4. **Display next steps**:

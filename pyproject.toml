@@ -87,7 +87,7 @@ dev = [
   "ty>=0.0.64",
   "nbqa>=1.7.0",  # Quality assurance for Jupyter notebooks
   "vulture>=2.15",  # Dead code detection
-  "towncrier>=24.8.0",  # Assembles changelog.d/ fragments into CHANGELOG.md
+  "towncrier>=24.8.0",  # Assembles .changelog/ fragments into CHANGELOG.md
 ]
 pipeline = [
   "snakefmt>=0.10.3",
@@ -174,7 +174,7 @@ exclude = ["*.ipynb"]
 # strips the aligned comment columns from the training-chunk dict. Prose examples
 # are hand-formatted on purpose, so keep .md out of both format and check.
 # Note: these must be extend-exclude, not exclude -- CI passes `--exclude
-# vulture_whitelist.py`, and a CLI --exclude replaces `exclude` entirely.
+# dev/vulture_whitelist.py`, and a CLI --exclude replaces `exclude` entirely.
 extend-exclude = ["vulture_whitelist.py", "*.md"]
 
 [tool.ruff.lint]
@@ -226,16 +226,16 @@ unused-ignore-comment = "ignore"
 
 [tool.vulture]
 min_confidence = 80
-paths = ["src/", "vulture_whitelist.py"]
+paths = ["src/", "dev/vulture_whitelist.py"]
 ignore_names = ["test_*", "setUp", "tearDown"]
 ignore_decorators = ["@app.route", "@click.command", "@pytest.fixture"]
 
-# One fragment per PR in changelog.d/ instead of hand-editing CHANGELOG.md's
-# [Unreleased] section -- see changelog.d/README.md. `towncrier build
+# One fragment per PR in .changelog/ instead of hand-editing CHANGELOG.md's
+# [Unreleased] section -- see .changelog/README.md. `towncrier build
 # --version X.Y.Z` (part of /release) assembles them into a new dated section
 # and deletes the fragments it consumed.
 [tool.towncrier]
-directory = "changelog.d"
+directory = ".changelog"
 filename = "CHANGELOG.md"
 name = "leech"
 package = "leech"

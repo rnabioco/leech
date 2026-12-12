@@ -47,10 +47,10 @@ jobs:
           uv pip install --system ${pins}
 
       - name: Run ruff format check
-        run: ruff format --check --exclude vulture_whitelist.py .
+        run: ruff format --check --exclude dev/vulture_whitelist.py .
 
       - name: Run ruff lint
-        run: ruff check --exclude vulture_whitelist.py .
+        run: ruff check --exclude dev/vulture_whitelist.py .
 
       - name: Run type check
         run: ty check src/leech/

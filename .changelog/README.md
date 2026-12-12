@@ -9,7 +9,7 @@ fragment file per PR, assembled into `CHANGELOG.md` at release time by
 
 ## Adding an entry
 
-Create `changelog.d/<number>.<type>.md`, where `<number>` is the GitHub issue
+Create `.changelog/<number>.<type>.md`, where `<number>` is the GitHub issue
 or PR number the change belongs to, and `<type>` is one of:
 
 | type | section |
@@ -26,7 +26,7 @@ Content is one or a few sentences, same voice as the existing entries in
 detail. The issue/PR number is appended automatically — don't repeat it in
 the text.
 
-Example, `changelog.d/300.removed.md`:
+Example, `.changelog/300.removed.md`:
 
 ```markdown
 **`leech eval compare`, `leech eval importance` and `leech eval ablation`.**

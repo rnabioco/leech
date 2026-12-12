@@ -66,7 +66,14 @@ class WorkflowGroup(click.RichGroup):
         return ordered + rest
 
 
-@click.group(cls=WorkflowGroup, context_settings={"help_option_names": ["-h", "--help"]})
+DOCS_URL = "https://rnabioco.github.io/leech/"
+
+
+@click.group(
+    cls=WorkflowGroup,
+    context_settings={"help_option_names": ["-h", "--help"]},
+    epilog=f"Documentation: {DOCS_URL}",
+)
 @click.version_option(version=pkg_version("leech"), prog_name="leech")
 def cli():
     """LEECH - Learning Enhanced Electrical Classifiers from Hanopore signals
