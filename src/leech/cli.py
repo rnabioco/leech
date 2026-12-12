@@ -385,8 +385,9 @@ data.command_order = ("prepare", "merge")
     help=(
         "In ref-anchored mode, fill chunk samples that extend past the aligned "
         "region with real soft-clipped signal instead of zeros. Default off "
-        "preserves Remora-compatible behavior. Only effective on the Python "
-        "(sequential / workers=1) prep path — the Rust path ignores this flag."
+        "preserves Remora-compatible behavior. Enabling it forces the Python "
+        "backend at any --workers value (the Rust extraction path does not "
+        "implement it), which costs throughput but not correctness."
     ),
 )
 @click.option(

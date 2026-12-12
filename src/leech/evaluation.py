@@ -22,6 +22,7 @@ from sklearn.metrics import (
 )
 from torch.utils.data import DataLoader
 
+from leech.calibration import _expected_calibration_error_multiclass
 from leech.constants import (
     DEFAULT_FEATURE_CHANNELS,
     DEFAULT_SEQ_ENCODING_FALLBACK,
@@ -714,22 +715,3 @@ def _topk_accuracy(logits: np.ndarray, labels: np.ndarray, k: int) -> float:
     top_k_preds = np.argsort(logits, axis=1)[:, -k:]
     correct = (top_k_preds == labels[:, None]).any(axis=1)
     return float(correct.mean())
-
-
-def _expected_calibration_error_multiclass(
-    probs: torch.Tensor, labels: torch.Tensor, n_bins: int = 15
-) -> float:
-    """Compute top-1 confidence ECE for multiclass predictions."""
-    confidences, preds = probs.max(dim=-1)
-    accuracies = (preds == labels).float()
-    bin_boundaries = torch.linspace(0, 1, n_bins + 1)
-    ece = 0.0
-    n = len(labels)
-    for i in range(n_bins):
-        mask = (confidences >= bin_boundaries[i]) & (confidences < bin_boundaries[i + 1])
-        if mask.sum() == 0:
-            continue
-        bin_conf = confidences[mask].mean().item()
-        bin_acc = accuracies[mask].mean().item()
-        ece += mask.sum().item() / n * abs(bin_conf - bin_acc)
-    return ece

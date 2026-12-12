@@ -7,6 +7,7 @@ tags (mv, ns, ts) required for nanopore signal analysis.
 
 import logging
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pysam
@@ -15,6 +16,43 @@ from leech.constants import CL_TAG_CHECK_READS, REQUIRED_BAM_TAGS
 from leech.features import MoveTable
 
 logger = logging.getLogger("leech.io.bam_reader")
+
+
+@dataclass
+class BamFilterStats:
+    """Count of BAM records skipped at read time, by reason.
+
+    Pass one to :func:`iter_bam_alignments` / :func:`iter_bam_batches` to learn
+    how many records never reached the caller. Each record is counted under the
+    first filter that rejects it, in the order the fields are listed.
+    """
+
+    unmapped: int = 0
+    secondary: int = 0
+    supplementary: int = 0
+    below_min_mapq: int = 0
+    missing_tags: int = 0
+    missing_name_or_sequence: int = 0
+
+    @property
+    def total_dropped(self) -> int:
+        return (
+            self.unmapped
+            + self.secondary
+            + self.supplementary
+            + self.below_min_mapq
+            + self.missing_tags
+            + self.missing_name_or_sequence
+        )
+
+    def summary(self) -> str:
+        return (
+            f"{self.total_dropped} BAM records dropped at read time "
+            f"(unmapped={self.unmapped}, secondary={self.secondary}, "
+            f"supplementary={self.supplementary}, below min-mapq={self.below_min_mapq}, "
+            f"missing mv/ns tags={self.missing_tags}, "
+            f"missing name/sequence={self.missing_name_or_sequence})"
+        )
 
 
 def _read_cl_tag(aln: pysam.AlignedSegment) -> int | None:
@@ -50,6 +88,7 @@ def iter_bam_batches(
     batch_size: int = 200_000,
     min_mapq: int = 0,
     require_tags: list[str] | None = None,
+    stats: BamFilterStats | None = None,
 ) -> Iterator[list[pysam.AlignedSegment]]:
     """
     Yield lists of pysam.AlignedSegment in mega-batches.
@@ -62,12 +101,15 @@ def iter_bam_batches(
         batch_size: Maximum alignments per batch
         min_mapq: Minimum mapping quality
         require_tags: List of required BAM tags (default: ["mv", "ns"])
+        stats: Optional counter updated in place with records dropped by filtering
 
     Yields:
         Lists of filtered BAM alignments, each up to batch_size long
     """
     batch: list[pysam.AlignedSegment] = []
-    for aln in iter_bam_alignments(bam_path, min_mapq=min_mapq, require_tags=require_tags):
+    for aln in iter_bam_alignments(
+        bam_path, min_mapq=min_mapq, require_tags=require_tags, stats=stats
+    ):
         batch.append(aln)
         if len(batch) >= batch_size:
             yield batch
@@ -83,6 +125,7 @@ def iter_bam_alignments(
     include_unmapped: bool = False,
     include_secondary: bool = False,
     include_supplementary: bool = False,
+    stats: BamFilterStats | None = None,
 ) -> Iterator[pysam.AlignedSegment]:
     """
     Iterate over BAM alignments with filtering.
@@ -94,6 +137,7 @@ def iter_bam_alignments(
         include_unmapped: Include unmapped reads
         include_secondary: Include secondary alignments
         include_supplementary: Include supplementary alignments
+        stats: Optional counter updated in place with records dropped by filtering
 
     Yields:
         Filtered BAM alignments
@@ -105,26 +149,35 @@ def iter_bam_alignments(
     if require_tags is None:
         require_tags = REQUIRED_BAM_TAGS
 
+    if stats is None:
+        stats = BamFilterStats()
+
     with pysam.AlignmentFile(str(bam_path), "rb") as bam:
         for aln in bam:
             # Filter by alignment flags
             if not include_unmapped and aln.is_unmapped:
+                stats.unmapped += 1
                 continue
             if not include_secondary and aln.is_secondary:
+                stats.secondary += 1
                 continue
             if not include_supplementary and aln.is_supplementary:
+                stats.supplementary += 1
                 continue
 
             # Filter by mapping quality
             if aln.mapping_quality < min_mapq:
+                stats.below_min_mapq += 1
                 continue
 
             # Check required tags
             if not all(aln.has_tag(tag) for tag in require_tags):
+                stats.missing_tags += 1
                 continue
 
             # Check for required fields
             if aln.query_name is None or aln.query_sequence is None:
+                stats.missing_name_or_sequence += 1
                 continue
 
             yield aln
