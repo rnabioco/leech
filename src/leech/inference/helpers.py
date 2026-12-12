@@ -1284,7 +1284,7 @@ def _write_mega_batch_predictions(
             if preds:
                 preds.sort(key=lambda x: x[0])
                 positions_list = [int(p[0]) for p in preds]
-                ml_scores = [int(min(255, max(0, p[1] * 255))) for p in preds]
+                ml_scores = [int(min(255, max(0, round(p[1] * 255)))) for p in preds]
                 aln.set_tag("MP", array.array("i", positions_list))
                 aln.set_tag("ML", array.array("B", ml_scores))
                 n_preds += 1

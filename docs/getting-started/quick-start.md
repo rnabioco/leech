@@ -145,6 +145,11 @@ uv run leech predict \
 
 The output BAM file will contain modification probability tags for each base.
 
+!!! note
+    Reads that never reach scoring (for example, reads without the motif or
+    without signal) are not copied to the output BAM, so it can hold fewer
+    records than the input. Compare the read counts in the log summary.
+
 ## Beyond single-sample workflows
 
 The steps above cover a single-sample classification. For multi-sample experiments (e.g., preparing charged and uncharged data separately, then merging), see `leech data merge` in the [CLI Reference](../reference/cli.md). The merge command handles read-level splitting across samples to prevent data leakage.
