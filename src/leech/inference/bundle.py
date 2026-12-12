@@ -229,6 +229,7 @@ def run_bundle_inference(
     backend: str = "auto",
     parameter_sources: dict[str, bool] | None = None,
     positions_per_read: int | None = None,
+    kmer_table: Path | None = None,
 ) -> None:
     """
     Run all models from a bundle on each read, aggregate to a single AA prediction.
@@ -276,6 +277,7 @@ def run_bundle_inference(
         base_justify=base_justify,
         anchor=anchor,
         reference_fasta=reference_fasta,
+        reverse_signal=reverse_signal,
         default_refine_scale_iters=2,
         parameter_sources=parameter_sources,
         strict_model_type=True,
@@ -296,6 +298,8 @@ def run_bundle_inference(
     base_justify = spec.base_justify
     anchor = spec.anchor
     reference_fasta = spec.reference_fasta
+    # The bundle's own orientation, not the CLI default (#514 S2).
+    reverse_signal = spec.reverse_signal
     signal_context = spec.signal_context
     kmer_context = spec.kmer_context
     wide_features = spec.wide_features
@@ -429,12 +433,10 @@ def run_bundle_inference(
     bundle_refine = spec.refine_signal_map
     bundle_refiner = None
     if bundle_refine:
-        from leech.data import get_kmer_table
-        from leech.inference.helpers import _warn_if_kmer_table_drifted
+        from leech.inference.helpers import resolve_inference_kmer_table
         from leech.signal_refine import SigMapRefiner
 
-        kmer_table_path = get_kmer_table()
-        _warn_if_kmer_table_drifted(config.get("kmer_table_sha256"), kmer_table_path)
+        kmer_table_path = resolve_inference_kmer_table(spec.kmer_table_sha256, kmer_table)
         bundle_refiner = SigMapRefiner.from_table(
             kmer_table_path,
             half_bandwidth=spec.refine_half_bandwidth,

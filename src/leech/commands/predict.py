@@ -64,6 +64,7 @@ def handle_predict(
     copy_tags: list[str] | None = None,
     parameter_sources: dict[str, bool] | None = None,
     positions_per_read: int | None = None,
+    kmer_table: Path | None = None,
 ) -> None:
     """
     Handle the predict command logic.
@@ -89,6 +90,8 @@ def handle_predict(
         workers: Parallel chunk extraction workers
         min_confidence: Confidence threshold in 0-255 uint8 space
         read_batch_size: Reads per mega-batch for memory-bounded streaming
+        kmer_table: Level table the model was trained against, when it is not the
+            bundled RNA004 one (checked against the model's recorded sha256)
         positions_per_read: Cap on motif sites scored per read for pairwise /
             one-vs-all bundles (``None`` = all)
     """
@@ -135,6 +138,7 @@ def handle_predict(
                 output_format=output_format,
                 copy_tags=copy_tags,
                 parameter_sources=parameter_sources,
+                kmer_table=kmer_table,
             )
         else:
             if output_format == "tsv":
@@ -166,6 +170,7 @@ def handle_predict(
                 read_batch_size=read_batch_size,
                 backend=backend,
                 parameter_sources=parameter_sources,
+                kmer_table=kmer_table,
                 positions_per_read=positions_per_read,
             )
     else:
@@ -214,6 +219,7 @@ def handle_predict(
             backend=backend,
             no_compile=no_compile,
             parameter_sources=parameter_sources,
+            kmer_table=kmer_table,
         )
 
     console.print("[bold green]Inference complete![/bold green]")

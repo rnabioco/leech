@@ -102,7 +102,13 @@ from leech.constants import DEFAULT_DEVICE
     "--no-reverse-signal",
     is_flag=True,
     default=False,
-    help="Do NOT reverse the raw signal. By default, signal is reversed for direct RNA sequencing (POD5 stores 3'→5', basecaller expects 5'→3'). Use this flag for DNA data.",
+    help="Do NOT reverse the raw signal. Orientation is read from the model (recorded at training time); this flag can only contradict it, which is refused. It is used only for models that record no orientation (legacy checkpoints; reverse = direct RNA).",
+)
+@click.option(
+    "--kmer-table",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="K-mer level table the model was trained against, if not the bundled RNA004 table. It must match the model's recorded sha256 or predict refuses to run.",
 )
 @click.option(
     "--anchor",
@@ -204,6 +210,7 @@ def predict(
     device,
     base_justify,
     no_reverse_signal,
+    kmer_table,
     anchor,
     reference_anchored,
     reference_fasta,
@@ -231,7 +238,7 @@ def predict(
     assert _ctx is not None  # raises RuntimeError itself outside a click context
     parameter_sources = {
         name: _ctx.get_parameter_source(name) is ParameterSource.COMMANDLINE
-        for name in ("motif", "motif_offset", "base_justify", "anchor")
+        for name in ("motif", "motif_offset", "base_justify", "anchor", "no_reverse_signal")
     }
 
     if reference_anchored:
@@ -277,6 +284,7 @@ def predict(
         device=device,
         base_justify=base_justify,
         no_reverse_signal=no_reverse_signal,
+        kmer_table=kmer_table,
         anchor=anchor,
         reference_fasta=reference_fasta,
         motif=motif,

@@ -65,12 +65,21 @@
 │                                                                    modifications)                │
 │                                                                    (start|center|end)            │
 │         --no-reverse-signal                                        Do NOT reverse the raw        │
-│                                                                    signal. By default, signal    │
-│                                                                    is reversed for direct RNA    │
-│                                                                    sequencing (POD5 stores       │
-│                                                                    3'→5', basecaller expects     │
-│                                                                    5'→3'). Use this flag for     │
-│                                                                    DNA data.                     │
+│                                                                    signal. Orientation is read   │
+│                                                                    from the model (recorded at   │
+│                                                                    training time); this flag     │
+│                                                                    can only contradict it,       │
+│                                                                    which is refused. It is used  │
+│                                                                    only for models that record   │
+│                                                                    no orientation (legacy        │
+│                                                                    checkpoints; reverse =        │
+│                                                                    direct RNA).                  │
+│         --kmer-table                  FILE                         K-mer level table the model   │
+│                                                                    was trained against, if not   │
+│                                                                    the bundled RNA004 table. It  │
+│                                                                    must match the model's        │
+│                                                                    recorded sha256 or predict    │
+│                                                                    refuses to run. (FILE)        │
 │         --anchor                      [basecall|reference]         Anchor mode: "reference"      │
 │                                                                    (default) uses ref sequence   │
 │                                                                    + ref->signal mapping via     │

@@ -242,6 +242,45 @@ def _warn_if_kmer_table_drifted(config_sha256: str | None, live_table_path: Path
         )
 
 
+def resolve_inference_kmer_table(config_sha256: str | None, kmer_table: Path | None = None) -> Path:
+    """The level table predict must use, identified by sha256 rather than assumed.
+
+    A model's table is its sha256 plus its center index (issue #514, S2).
+    Resolution order: an explicit ``kmer_table`` (``--kmer-table``), else the
+    table bundled with leech. Either must hash to the model's recorded
+    ``kmer_table_sha256``; a mismatch raises, because refinement against a
+    different table silently moves every base boundary the model was trained on
+    -- the old behavior (a warning, then proceeding with the bundled RNA004
+    table) is how a DNA model got scored against RNA levels.
+
+    A config with no recorded hash (a model trained before the field existed,
+    or a Remora model) is *unverified*: the candidate table is used and that is
+    logged, never guessed to be right.
+    """
+    from leech.data import compute_kmer_table_sha256, get_kmer_table
+
+    candidate = Path(kmer_table) if kmer_table is not None else get_kmer_table()
+    live_sha256 = compute_kmer_table_sha256(candidate)
+    source = "--kmer-table" if kmer_table is not None else "the bundled RNA004 table"
+    if config_sha256 is None:
+        logger.info(
+            "Model records no k-mer table hash (legacy or Remora model): using %s "
+            "(sha256=%s) unverified.",
+            source,
+            live_sha256[:12],
+        )
+        return candidate
+    if live_sha256 != config_sha256:
+        raise InferenceConfigError(
+            f"The model was trained against a k-mer level table with sha256={config_sha256[:12]}, "
+            f"but {source} ({candidate}) has sha256={live_sha256[:12]}. Refining base "
+            "boundaries against a different table gives different features than the "
+            "model was trained on. Pass the table the model was trained with via "
+            "--kmer-table."
+        )
+    return candidate
+
+
 def _check_config_consistency[T](
     param_name: str,
     cli_value: T,
@@ -326,6 +365,13 @@ class InferenceSpec:
     refine_half_bandwidth: int
     refine_scale_iters: int
     refine_kmer_center_idx: int
+    #: The table the model was trained against (None = unrecorded/legacy).
+    kmer_table_sha256: str | None
+
+    #: Whether the raw signal is reversed before basecall-order alignment --
+    #: the model's own training-time value (issue #514, S2). A CLI flag can
+    #: only contradict it, and is then refused.
+    reverse_signal: bool
 
     # Output representation
     is_multiclass: bool
@@ -352,6 +398,7 @@ class InferenceSpec:
         base_justify: str = "center",
         anchor: str = "reference",
         reference_fasta: Path | None = None,
+        reverse_signal: bool = True,
         default_refine_scale_iters: int = 2,
         parameter_sources: Mapping[str, bool] | None = None,
         strict_model_type: bool = False,
@@ -444,6 +491,24 @@ class InferenceSpec:
         anchor = _check_config_consistency(
             "anchor", anchor, config.get("anchor"), "reference", explicit=sources.get("anchor")
         )
+
+        # Orientation belongs to the model: the config's value wins and an
+        # explicit contradicting flag is refused. Only a model that records
+        # nothing (legacy, Remora without metadata) takes the CLI value.
+        cfg_reverse = config.get("reverse_signal")
+        if cfg_reverse is not None:
+            cfg_reverse = bool(cfg_reverse)
+            explicit_reverse = sources.get("no_reverse_signal")
+            if explicit_reverse is None:
+                explicit_reverse = reverse_signal is not True
+            if explicit_reverse and reverse_signal != cfg_reverse:
+                raise InferenceConfigError(
+                    f"CLI signal orientation (reverse_signal={reverse_signal}) conflicts with "
+                    f"the model's training config (reverse_signal={cfg_reverse}). Inference "
+                    "must orient the signal the way the model was trained; drop "
+                    "--no-reverse-signal."
+                )
+            reverse_signal = cfg_reverse
 
         resolved_reference_fasta = reference_fasta
         if resolved_reference_fasta is None:
@@ -571,6 +636,8 @@ class InferenceSpec:
             ),
             refine_scale_iters=refine_scale_iters,
             refine_kmer_center_idx=int(config.get("refine_kmer_center_idx", -1)),
+            kmer_table_sha256=config.get("kmer_table_sha256"),
+            reverse_signal=reverse_signal,
             is_multiclass=num_out > 1,
             num_out=num_out,
             label_map=label_map,
@@ -1011,6 +1078,11 @@ def load_model_auto(
         if isinstance(motif_info, (list, tuple)) and len(motif_info) == 2:
             config["motif"] = motif_info[0]
             config["motif_offset"] = int(motif_info[1])
+
+        # Orientation comes from the model's own metadata (Remora records it),
+        # not from the CLI default.
+        if remora_meta.get("reverse_signal") is not None:
+            config["reverse_signal"] = bool(remora_meta["reverse_signal"])
 
         # Pass through signal refinement parameters
         if remora_meta.get("refine_signal_map", False):
