@@ -108,6 +108,7 @@ mod tests {
             seq_to_sig: map.to_vec(),
             sequence: sequence.to_vec(),
             levels: None,
+            refined: false,
         }
     }
 
