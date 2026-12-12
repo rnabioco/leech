@@ -2548,6 +2548,30 @@ class TestWorkersRespectBackend:
         assert (tmp_path / "out.bam").exists()
 
 
+class TestBinaryMLRounding:
+    """Issue #497: binary ML rounds like the multiclass writer (0.999 -> 255, not 254)."""
+
+    def test_binary_ml_rounds(self, tmp_path):
+        from leech.inference.helpers import _write_mega_batch_predictions
+
+        aln = _make_bare_alignment()
+        aln.query_name = "r1"
+        with pysam.AlignmentFile(str(tmp_path / "o.bam"), "wb", header=_BAM_HEADER) as bam_out:
+            _write_mega_batch_predictions(
+                [aln],
+                {"r1": [(10, 0.999), (20, 0.5)]},
+                bam_out,
+                False,
+                None,
+                None,
+                False,
+                0,
+                0,
+            )
+        assert list(aln.get_tag("ML")) == [round(0.999 * 255), round(0.5 * 255)]
+        assert aln.get_tag("ML")[0] == 255
+
+
 class TestMultiSiteTagWriters:
     """Issue #141: a read with several motif sites keeps every call."""
 

@@ -30,7 +30,7 @@ from leech.constants import (
     resolve_corpus_feature_selection,
 )
 from leech.dataset import LeechDataset, collate_fn, resolve_val_dataloader_workers
-from leech.model_loading import resolve_dwell_template_path
+from leech.model_loading import resolve_dwell_template_path, strip_compile_prefix
 from leech.models.inference_wrapper import ModelInferenceWrapper
 
 logger = logging.getLogger("leech.calibration")
@@ -168,7 +168,7 @@ def calibrate_model(
     checkpoint_path = model_dir / "model_best.pt"
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     state_dict = checkpoint["model_state_dict"]
-    state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+    state_dict = strip_compile_prefix(state_dict)
 
     state_dict = _migrate_state_dict_keys(state_dict)
     model.load_state_dict(state_dict)
@@ -537,7 +537,7 @@ def calibrate_model_multiclass(
     checkpoint_path = model_dir / "model_best.pt"
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     state_dict = checkpoint["model_state_dict"]
-    state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+    state_dict = strip_compile_prefix(state_dict)
 
     state_dict = _migrate_state_dict_keys(state_dict)
     model.load_state_dict(state_dict)

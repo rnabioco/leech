@@ -145,6 +145,13 @@ uv run leech predict \
 
 The output BAM file will contain modification probability tags for each base.
 
+!!! note
+    The output BAM only contains the records `leech predict` reads: unmapped,
+    secondary and supplementary alignments, alignments below `--min-mapq`, and
+    records missing the required `mv`/`ns` tags are not copied, so it can hold
+    fewer records than the input. Reads that are read but get no prediction are
+    written without prediction tags.
+
 ## Beyond single-sample workflows
 
 The steps above cover a single-sample classification. For multi-sample experiments (e.g., preparing charged and uncharged data separately, then merging), see `leech data merge` in the [CLI Reference](../reference/cli.md). The merge command handles read-level splitting across samples to prevent data leakage.

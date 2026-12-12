@@ -22,6 +22,11 @@ from leech.seeding import setup_random_seed  # noqa: F401
 logger = logging.getLogger("leech.model_loading")
 
 
+def strip_compile_prefix(state_dict: Mapping) -> dict:
+    """Drop the ``_orig_mod.`` prefix ``torch.compile`` adds to state-dict keys."""
+    return {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+
+
 def resolve_dwell_template_path(config: Mapping, base_dir: Path | None) -> Path | None:
     """Resolve a checkpoint's recorded ``dwell_template_table`` to a real path.
 
@@ -129,7 +134,7 @@ def load_model_from_checkpoint(
 
     # Strip _orig_mod. prefix added by torch.compile()
     state_dict = checkpoint["model_state_dict"]
-    state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+    state_dict = strip_compile_prefix(state_dict)
     state_dict = _migrate_state_dict_keys(state_dict)
     model.load_state_dict(state_dict)
     model = model.to(device)
