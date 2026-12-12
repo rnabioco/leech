@@ -3411,6 +3411,14 @@ def train_model(
             "feature_channels", list(DEFAULT_FEATURE_CHANNELS)
         ),
         "kmer_table_sha256": prepare_metadata.get("kmer_table_sha256"),
+        # The refinement frame of the corpus (escapepod-rs#546). Copied, never
+        # stamped from the installed escapepod: a model trained on a legacy
+        # corpus must say so. Absent in the corpus = legacy = absent here.
+        **{
+            k: prepare_metadata[k]
+            for k in ("refine_revision", "escapepod_version")
+            if k in prepare_metadata
+        },
         # Base-defined signal window (issue #278), carried through so
         # `predict` re-derives the same window `data prepare` cut; `None`
         # for a sample-context corpus. `signal_len` above already reflects

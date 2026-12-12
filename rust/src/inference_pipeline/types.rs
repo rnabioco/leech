@@ -229,6 +229,10 @@ pub(super) fn build_config<'a>(
         half_bandwidth: refine_half_bandwidth.max(0) as usize,
         scale_iters: refine_scale_iters.max(0) as usize,
         seed: Some(chunk::DEFAULT_REFINE_SEED),
+        // The fixed frame (escapepod-rs#546). `Legacy` is test-only upstream and
+        // leech never selects it; the Python binding takes no revision, so this
+        // is also what keeps both backends on the same frame.
+        revision: escapepod_signal::resquiggle::RefineRevision::Current,
     });
 
     let process = chunk::ProcessConfig {

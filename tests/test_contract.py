@@ -9,6 +9,7 @@ values; the rest it never compared.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -42,6 +43,7 @@ ALTERNATIVE = {
     "refine_half_bandwidth": 9,
     "refine_kmer_center_idx": 6,
     "kmer_table_sha256": "b" * 64,
+    "refine_revision": "current",
 }
 
 
@@ -114,6 +116,70 @@ def test_unknown_table_hash_is_unverified_not_a_mismatch(tmp_path):
     a = _sidecar(tmp_path / "a", {**RNA, "kmer_table_sha256": None})
     b = _sidecar(tmp_path / "b", RNA)
     _propagate_prepare_config([a, b], tmp_path / "out")
+
+
+def test_refinement_frame_mismatch_names_both_frames(tmp_path):
+    """A pre-0.36.0 corpus (no record = legacy) cannot merge with a current one."""
+    legacy = _sidecar(tmp_path / "a", RNA)
+    current = _sidecar(tmp_path / "b", {**RNA, "refine_revision": "current"})
+    with pytest.raises(ValueError, match=r"'refine_revision': input 0 has 'legacy'.*'current'"):
+        _propagate_prepare_config([legacy, current], tmp_path / "out")
+
+
+def test_unrefined_corpora_do_not_conflict_on_refinement_frame(tmp_path):
+    base = {**RNA, "refine_signal_map": False}
+    a = _sidecar(tmp_path / "a", base)
+    b = _sidecar(tmp_path / "b", {**base, "refine_revision": "current"})
+    _propagate_prepare_config([a, b], tmp_path / "out")
+
+
+def test_new_sidecar_records_the_installed_frame():
+    from leech.configs import PrepareConfig
+    from leech.contract import REFINE_REVISION_CURRENT, escapepod_version
+
+    record = PrepareConfig(pod5_path=Path("x.pod5")).to_dict()
+    assert record["refine_revision"] == REFINE_REVISION_CURRENT
+    assert record["escapepod_version"] == escapepod_version()
+
+
+def test_refine_frame_warning_for_a_legacy_model_only_when_refining():
+    from leech.contract import refine_frame_warning
+
+    assert "legacy" in refine_frame_warning({"refine_signal_map": True})
+    assert refine_frame_warning({"refine_signal_map": True, "refine_revision": "current"}) is None
+    assert refine_frame_warning({"refine_signal_map": False}) is None
+
+
+def test_train_config_copies_a_recorded_frame(temp_chunks_file, tmp_path):
+    sidecar = {
+        **RNA,
+        "refine_revision": "current",
+        "escapepod_version": "0.36.0",
+        "feature_channels": ["dwell", "dwell_log", "level_mean", "level_median", "level_std"],
+    }
+    (temp_chunks_file.parent / "prepare_config.json").write_text(json.dumps(sidecar))
+    out = tmp_path / "run"
+    train_model(
+        train_data_path=temp_chunks_file,
+        val_data_path=None,
+        output_dir=out,
+        model_name="ConvLSTMDwell",
+        epochs=1,
+        batch_size=2,
+        device="cpu",
+        motif="CCAGGC",
+        motif_offset=2,
+        base_justify="center",
+    )
+    config = json.loads((out / "config.json").read_text())
+    assert config["refine_revision"] == "current"
+    assert config["escapepod_version"] == "0.36.0"
+
+
+def test_absent_refine_revision_is_legacy():
+    """A model trained on a legacy corpus must say so, not claim today's frame."""
+    assert contract_view({})["refine_revision"] == "legacy"
+    assert contract_view({"refine_revision": "current"})["refine_revision"] == "current"
 
 
 def test_legacy_center_sentinel_resolves_to_the_midpoint():
@@ -193,4 +259,10 @@ def test_train_config_carries_the_contract_and_chemistry(temp_chunks_file, tmp_p
     config = json.loads((out / "config.json").read_text())
     assert config["chemistry"] == "rna004"
     for key in CONTRACT_KEYS:
+        if key == "refine_revision":
+            # Copied from the corpus, never stamped: this sidecar has none, so
+            # the model says nothing and reads back as legacy.
+            assert key not in config
+            assert contract_view(config)[key] == "legacy"
+            continue
         assert config[key] == RNA[key], key

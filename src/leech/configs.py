@@ -211,6 +211,8 @@ class PrepareConfig:
 
             kmer_table_sha256 = compute_kmer_table_sha256(self.signal.kmer_table_path)
 
+        from leech.contract import refine_frame_record
+
         _feat_start, _feat_end, _feat_width = self.chunk.resolved_feature_window()
 
         return {
@@ -229,6 +231,9 @@ class PrepareConfig:
             "refine_half_bandwidth": self.signal.refine_half_bandwidth,
             "refine_kmer_center_idx": self.signal.refine_kmer_center_idx,
             "kmer_table_sha256": kmer_table_sha256,
+            # Which refinement frame produced the boundaries (escapepod-rs#546);
+            # absent in an older sidecar, which means the legacy frame.
+            **refine_frame_record(),
             "pa_mean": self.signal.pa_mean,
             "pa_stdev": self.signal.pa_stdev,
             "motif": self.motif.motif,

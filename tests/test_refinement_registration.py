@@ -13,11 +13,10 @@ What these tests pin (numbers measured on the 14 DNA / 20 tRNA fixture reads):
   unrefined) and do **not** at the midpoint (center 4, r ~ 0).
 - A reverse-strand alignment processed as if forward does not register
   (r ~ 0.007). S8 inverts that test.
-- Signal-map refinement at the pinned escapepod *loses* registration (DNA
-  0.57 -> 0.02, RNA004 0.25 -> 0.00), where an independent port of Remora's DP
-  reaches 0.97 / 0.90. Those two are strict xfails: when the upstream defect
-  (rnabioco/escapepod-rs#546) is fixed they XPASS and fail the suite, which is
-  the prompt to flip them.
+- Signal-map refinement must *keep* registration. Under escapepod < 0.36.0 it
+  lost it (DNA 0.57 -> 0.02, RNA004 0.25 -> 0.00; rnabioco/escapepod-rs#546),
+  where an independent port of Remora's DP reaches 0.97 / 0.90. Fixed in
+  0.36.0; the two refinement tests below are now ordinary assertions.
 
 The assertions use medians over reads and wide margins; they exist to separate
 ~0.5-0.9 from ~0, not to pin a third decimal.
@@ -194,21 +193,17 @@ def test_reference_oracle_registers_dna():
     assert r >= 0.9, f"Remora-port refinement registers DNA at r={r:.3f}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="escapepod-rs#546: move_table_refinement relabels the map toward read start",
-)
 def test_refinement_preserves_registration_dna():
     before = _dna(DNA_DOMINANT, anchor="reference", strand="forward")
     after = _dna(DNA_DOMINANT, anchor="reference", strand="forward", scale_iters=2)
     assert after >= before - 0.05, f"refinement moved DNA registration {before:.3f} -> {after:.3f}"
+    # Measured on escapepod 0.36.0: 0.563 -> 0.982 (0.02 under the #546 defect).
+    assert after >= 0.9, f"refined DNA registers at r={after:.3f}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="escapepod-rs#546: move_table_refinement relabels the map toward read start",
-)
 def test_refinement_preserves_registration_rna():
     before = _rna(RNA_DOMINANT, anchor="reference")
     after = _rna(RNA_DOMINANT, anchor="reference", scale_iters=2)
     assert after >= before - 0.05, f"refinement moved RNA registration {before:.3f} -> {after:.3f}"
+    # Measured on escapepod 0.36.0: 0.245 -> 0.939 (0.00 under the #546 defect).
+    assert after >= 0.8, f"refined RNA registers at r={after:.3f}"

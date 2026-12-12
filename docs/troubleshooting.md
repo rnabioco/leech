@@ -184,6 +184,18 @@ If predictions seem random, check signal orientation. Direct RNA data
 needs signal reversal (the default). If you're running on DNA data, use
 `--no-reverse-signal`.
 
+### Models or corpora from before escapepod 0.36.0
+
+escapepod 0.36.0 fixed a defect in signal-map refinement that shifted every
+refined base boundary toward the read start (escapepod-rs#546). This changes
+the preprocessing frame, so corpora prepared and models trained with earlier
+releases must be re-prepared and retrained; their dwell and level features are
+not comparable to new ones. `prepare_config.json` and a model's `config.json`
+record `refine_revision` and `escapepod_version`; a file with no record is
+treated as the legacy frame (unverified). `leech data merge` refuses to mix
+frames, and `leech predict` warns when a model's frame differs from the
+installed one.
+
 ## Snakemake pipeline
 
 ### Lock files
