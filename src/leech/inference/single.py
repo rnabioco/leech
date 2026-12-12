@@ -47,6 +47,13 @@ from leech.io.bam_reader import (
 )
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
+from leech.io.reference import (
+    raise_if_no_reference_resolved,
+    reference_tally,
+    reset_reference_tally,
+    resolve_alignment_reference,
+    resolve_read_info_reference,
+)
 from leech.models.inference_wrapper import ModelInferenceWrapper
 from leech.models.remora_compat import RemoraModelWrapper
 from leech.preparation.reader import build_leech_read
@@ -192,13 +199,21 @@ def _inference_worker(
                 feature_channels=config.signal.feature_channels,
             )
 
+            # One resolver, no silent re-anchoring (issue #514 S4): a read with no
+            # MD tag and no FASTA raises here and is skipped, not basecall-anchored.
+            ref_seq = read_info.reference_sequence
+            if config.signal.anchor == "reference":
+                ref_seq, _ref_source = resolve_read_info_reference(
+                    read_info, config.motif.reference_sequences
+                )
+
             leech_read = build_leech_read(
                 read_id=read_info.read_id,
                 sequence=read_info.sequence,
                 raw_signal=raw_signal,
                 move_table=read_info.to_move_table(),
                 signal_config=sig_cfg,
-                reference_sequence=read_info.reference_sequence,
+                reference_sequence=ref_seq,
                 cigar_tuples=read_info.cigar_tuples,
                 cal_offset=pod5_metadata.get("calibration_offset"),
                 cal_scale=pod5_metadata.get("calibration_scale"),
@@ -668,6 +683,7 @@ def run_inference(
     logger.info(f"Streaming inference with read_batch_size={read_batch_size}")
 
     bam_drops = BamFilterStats()
+    reset_reference_tally()
     n_total_reads = count_bam_reads(bam_path)
     n_total_mega_batches = math.ceil(n_total_reads / read_batch_size) if n_total_reads > 0 else 0
     logger.info(
@@ -975,14 +991,7 @@ def run_inference(
                 ref_seq = None
                 cigar_tuples = None
                 if seq_signal_config.anchor == "reference":
-                    if reference_sequences and aln.reference_name in reference_sequences:
-                        full_ref = reference_sequences[aln.reference_name]
-                        ref_seq = full_ref[aln.reference_start : aln.reference_end]
-                    else:
-                        try:
-                            ref_seq = aln.get_reference_sequence()
-                        except Exception:
-                            ref_seq = None
+                    ref_seq, _ref_source = resolve_alignment_reference(aln, reference_sequences)
                     cigar_tuples = aln.cigartuples
 
                 leech_read = build_leech_read(
@@ -1479,6 +1488,10 @@ def run_inference(
             f"output BAM; only reads that were predicted on are written."
         )
     _raise_if_strand_excluded_everything(bam_drops, total_reads)
+    _tally = reference_tally()
+    if _tally:
+        logger.info(f"Reference sources: {_tally}")
+    raise_if_no_reference_resolved(_tally, anchor=anchor)
     logger.info(f"Total predictions: {total_predictions}")
     if total_reads > 0 and total_predictions == 0:
         # One loud line, not only the per-read ones (issue #456). Zero is

@@ -554,6 +554,8 @@ def handle_prepare(
             _cfg_json = _json.load(f)
         _cfg_json["attrition"] = stats.get("attrition", {})
         _cfg_json["bam_filter"] = stats.get("bam_filter", {})
+        # Where each read's reference came from (md / fasta / md+fasta), issue #514 S4.
+        _cfg_json["reference_source"] = stats.get("reference_source", {})
         with open(prepare_config_path, "w") as f:
             _json.dump(_cfg_json, f, indent=2)
 

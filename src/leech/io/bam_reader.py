@@ -319,6 +319,15 @@ class ReadInfo:
             self._reference_sequence = None
         return self._reference_sequence
 
+    def set_resolved_reference(self, sequence: str) -> None:
+        """Replace the MD-derived reference with the resolver's verdict (#514 S4).
+
+        ``reference_sequence`` is what every prepare path cuts chunks from, so
+        the FASTA-or-MD decision is made once, up front, and stored here.
+        """
+        self._aln = None
+        self._reference_sequence = sequence
+
     def materialize_reference_sequence(self) -> None:
         """Resolve :attr:`reference_sequence` now and release the alignment.
 
