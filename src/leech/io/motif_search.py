@@ -45,12 +45,35 @@ class MotifMatch(NamedTuple):
     junction_mapped: bool = False
 
 
+def default_edge_tolerance(motif_len: int) -> int:
+    """Bases excluded from each motif edge: half the motif, so the core is 1-2 bases."""
+    return motif_len // 2
+
+
+def default_max_length_delta(motif_len: int) -> int:
+    """Largest |mapped length - motif length| accepted when indels are tolerated.
+
+    Half the motif, at least 1. Gives 3 for the 6-7 bp tRNA motifs, so results
+    there are unchanged; it scales with other motif lengths (issue #146).
+    """
+    return max(1, motif_len // 2)
+
+
+def _resolve_edge_tolerance(motif_len: int, edge_tolerance: int | None) -> int:
+    if edge_tolerance is None:
+        return default_edge_tolerance(motif_len)
+    if edge_tolerance < 0:
+        raise ValueError(f"edge_tolerance must be >= 0, got {edge_tolerance}")
+    return min(edge_tolerance, motif_len // 2)
+
+
 def map_reference_to_query_coords(
     aln: pysam.AlignedSegment,
     ref_start: int,
     ref_end: int,
     skip_indels: bool = False,
     allow_edge_indels: bool = False,
+    edge_tolerance: int | None = None,
 ) -> tuple[int, int] | None:
     """
     Map reference coordinates to query coordinates using CIGAR string.
@@ -60,7 +83,11 @@ def map_reference_to_query_coords(
         ref_start: Start position in reference (0-based)
         ref_end: End position in reference (0-based, exclusive)
         skip_indels: If True, return None if indels found in region
-        allow_edge_indels: If True, only check for indels in core region (±1bp from edges)
+        allow_edge_indels: If True, only check for indels in the core region
+        edge_tolerance: Bases excluded from each motif edge when
+            ``allow_edge_indels`` is set. Default ``None`` is ``motif_len // 2``
+            (see ``default_edge_tolerance``), which leaves a core of one or two
+            bases at any motif length.
 
     Returns:
         Tuple of (query_start, query_end) or None if mapping fails
@@ -107,12 +134,10 @@ def map_reference_to_query_coords(
         elif op == 1:  # BAM_CINS
             # Check if indel is in region (or core region if allow_edge_indels)
             if allow_edge_indels:
-                # Only check core region (exclude ±3bp edges for 7bp motif)
-                # For CCATGGC (7bp), this checks only middle position (amino acid site)
-                motif_len = ref_end - ref_start
-                edge_tolerance = min(3, motif_len // 2)  # ±3bp or half motif length
-                core_start = ref_start + edge_tolerance
-                core_end = ref_end - edge_tolerance
+                # Only check the core region, excluding edge_tol bases per edge.
+                edge_tol = _resolve_edge_tolerance(ref_end - ref_start, edge_tolerance)
+                core_start = ref_start + edge_tol
+                core_end = ref_end - edge_tol
                 if ref_pos >= core_start and ref_pos < core_end:
                     has_indel_in_region = True
             else:
@@ -125,11 +150,10 @@ def map_reference_to_query_coords(
         elif op == 2:  # BAM_CDEL
             # Check if indel is in region (or core region if allow_edge_indels)
             if allow_edge_indels:
-                # Only check core region (exclude ±3bp edges for 7bp motif)
-                motif_len = ref_end - ref_start
-                edge_tolerance = min(3, motif_len // 2)  # ±3bp or half motif length
-                core_start = ref_start + edge_tolerance
-                core_end = ref_end - edge_tolerance
+                # Only check the core region, excluding edge_tol bases per edge.
+                edge_tol = _resolve_edge_tolerance(ref_end - ref_start, edge_tolerance)
+                core_start = ref_start + edge_tol
+                core_end = ref_end - edge_tol
                 if ref_pos >= core_start and ref_pos + length > core_start:
                     has_indel_in_region = True
             else:
@@ -297,6 +321,8 @@ class ReferenceMotifSearcher(MotifSearcher):
         debug: bool = False,
         anchor: str = "reference",
         require_query_mapping: bool = True,
+        edge_tolerance: int | None = None,
+        max_length_delta: int | None = None,
     ):
         """
         Initialize reference-based motif searcher.
@@ -304,7 +330,12 @@ class ReferenceMotifSearcher(MotifSearcher):
         Args:
             reference_sequences: Dict mapping reference name to sequence
             skip_indels: If True, skip motif positions with indels in region
-            allow_edge_indels: If True, only reject indels in core motif (not ±1bp edges)
+            allow_edge_indels: If True, only reject indels in core motif (not edges)
+            edge_tolerance: Bases per edge ignored under ``allow_edge_indels``.
+                Default ``None`` = ``motif_len // 2``.
+            max_length_delta: Largest |mapped length - motif length| accepted when
+                ``skip_indels`` is False. Default ``None`` = ``max(1, motif_len // 2)``
+                (3 for the 6-7 bp tRNA motifs).
             debug: If True, collect and log detailed statistics
             anchor: "reference" (return ref-relative coords, default) or "basecall" (query coords)
             require_query_mapping: If True (default), a motif is accepted only when
@@ -333,6 +364,12 @@ class ReferenceMotifSearcher(MotifSearcher):
         self.reference_sequences = reference_sequences
         self.skip_indels = skip_indels
         self.allow_edge_indels = allow_edge_indels
+        if edge_tolerance is not None and edge_tolerance < 0:
+            raise ValueError(f"edge_tolerance must be >= 0, got {edge_tolerance}")
+        if max_length_delta is not None and max_length_delta < 0:
+            raise ValueError(f"max_length_delta must be >= 0, got {max_length_delta}")
+        self.edge_tolerance = edge_tolerance
+        self.max_length_delta = max_length_delta
         self.debug = debug
         self.anchor = anchor
         self.require_query_mapping = require_query_mapping
@@ -463,6 +500,7 @@ class ReferenceMotifSearcher(MotifSearcher):
                     ref_motif_end,
                     skip_indels=True,
                     allow_edge_indels=self.allow_edge_indels,
+                    edge_tolerance=self.edge_tolerance,
                 )
                 if self.skip_indels
                 else measured
@@ -484,15 +522,20 @@ class ReferenceMotifSearcher(MotifSearcher):
             query_start, query_end = query_coords
 
             # Sanity check: ensure we mapped a region of the expected length
-            # When skip_indels=False, accept motifs within ±3bp (indels change length)
+            # When skip_indels=False, accept motifs within max_length_delta (indels change length)
             # When skip_indels=True, require exact length (no indels should be present)
             mapped_len = query_end - query_start
             if self.skip_indels:
                 # Strict check when filtering indels - must be exact length
                 length_ok = mapped_len == motif_len
             else:
-                # Lenient check when accepting indels - within ±3bp tolerance
-                length_ok = abs(mapped_len - motif_len) <= 3
+                # Lenient check when accepting indels: scales with motif length
+                delta = (
+                    self.max_length_delta
+                    if self.max_length_delta is not None
+                    else default_max_length_delta(motif_len)
+                )
+                length_ok = abs(mapped_len - motif_len) <= delta
 
             if length_ok:
                 if self.anchor == "reference":
@@ -559,6 +602,7 @@ class ReferenceMotifSearcher(MotifSearcher):
                 start + len(motif),
                 skip_indels=True,
                 allow_edge_indels=self.allow_edge_indels,
+                edge_tolerance=self.edge_tolerance,
             )
             return "indel" if strict is None else "length"
         return "length"
@@ -572,6 +616,8 @@ def get_motif_searcher(
     debug: bool = False,
     anchor: str = "reference",
     require_query_mapping: bool = True,
+    edge_tolerance: int | None = None,
+    max_length_delta: int | None = None,
 ) -> MotifSearcher:
     """
     Factory function for creating motif searchers.
@@ -613,6 +659,8 @@ def get_motif_searcher(
             debug,
             anchor=anchor,
             require_query_mapping=require_query_mapping,
+            edge_tolerance=edge_tolerance,
+            max_length_delta=max_length_delta,
         )
     else:
         raise ValueError(f"Invalid motif search mode: {mode}. Must be 'bam' or 'fasta'")
