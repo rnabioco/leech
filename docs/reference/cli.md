@@ -45,15 +45,15 @@ leech data prepare --pod5 FILE --bam FILE --output-dir DIR [OPTIONS]
 | `--signal-context LEFT RIGHT` | *(symmetric 225/225)* | Asymmetric signal window as two ints (e.g. `--signal-context 90 450`). Mutually exclusive with `--signal-context-bases` |
 | `--signal-context-bases L R` | *(disabled)* | Base-defined signal window: cuts at the base-to-signal map positions of offsets `-L`/`+R` around the focus base (e.g. `--signal-context-bases 8 24`), instead of a fixed sample count, so two reads at different translocation speeds read the same *bases* of context. Padded or centre-cropped to `--signal-len`. Mutually exclusive with `--signal-context`. Implemented in both prepare backends and in the Rust `predict` inference pipeline |
 | `--signal-len INT` | `(L+R+1)*36` | Fixed emitted signal length for `--signal-context-bases` (default is a conservative slow-read rate, so a typical read pads rather than centre-crops). Ignored without `--signal-context-bases` |
-| `--feature-start INT` | `-5` | Feature window start offset from focus base (negative = upstream, into the body of the read) |
-| `--feature-end INT` | `5` | Feature window end offset from focus base (positive = toward adaptor) |
+| `--feature-start INT` | `-5` | Feature window start offset from focus base, in bases along the read as basecalled/aligned (negative = upstream, i.e. 5' of the focus base) |
+| `--feature-end INT` | `5` | Feature window end offset from focus base (positive = downstream, i.e. 3' of the focus base; inclusive). Default is the k-mer window, `+kmer_context` |
 | `--feature-channels LIST` | *(historical twelve)* | Comma-separated feature-channel names selecting and ordering the corpus's feature rows, e.g. `dwell,dwell_log,level_mean,level_skew` -- or the single word `all` for every known channel (the historical twelve plus `level_skew`/`level_kurtosis`), so a corpus can be prepared once with everything and `model train --feature-channels` can pick a subset per run later, without re-preparing per ablation arm. Default (unset): `dwell,dwell_log,dwell_mean,dwell_std,dwell_ratio,level_mean,level_median,level_std,level_range,kmer_expected,kmer_residual,kmer_residual_abs` -- so omitting this flag reproduces every corpus prepared before it existed byte-identically. `level_skew`/`level_kurtosis` are also available individually (population skewness / Fisher excess kurtosis) but not in the default list. Row order *is* the model's input channel order: recorded in `prepare_config.json` as the expanded list (never the literal word `all`), carried into the trained model's config, and extracted exactly by `leech predict` (never re-chosen at predict time). `data merge` refuses to combine corpora whose lists differ. Both extraction backends (Rust and Python) honor it. Unknown names are refused before any read is touched. |
 
 **Motif search:**
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--motif STR` | -- | Sequence motif to center on |
+| `--motif STR` | -- | Sequence motif to center on (no default; e.g. `CCAGGC` for the tRNA 3' end) |
 | `--motif-offset INT` | `0` | Focus base within motif (0-indexed) |
 | `--motif-reference STR` | `fasta` | Search in `fasta` (reference) or `bam` (basecalled sequence) |
 | `--reference-fasta FILE` | -- | Reference FASTA if not in BAM header |
@@ -92,6 +92,7 @@ whenever the test corpus carries the field.
 | `--base-justify STR` | `center` | Where to center signal chunk within the focus base: `start`, `center`, or `end` |
 | `--no-reverse-signal` | *(off)* | Do NOT reverse raw signal. By default signal is reversed for direct RNA (POD5 stores 3'->5'). Use this flag for DNA data. |
 | `--mask-seq-side [left\|right]` | *(none)* | Blank (`N`) sequence-branch bases strictly on that side (5'/left or 3'/right) of the focus base, in both `sequence` (base_onehot) and `sequence_with_kmer_context` (signal_kmer) -- the focus base itself is never masked. Prevents a feature+signal model from reading identity through bases upstream/downstream of a motif that would otherwise leak the label (e.g., tRNA-body identity leaking through acceptor-stem bases upstream of a 3'-end motif). Baked into the corpus, recorded in `prepare_config.json`, carried into the trained model's config, and reapplied automatically to live chunks by `leech predict`. Forces the Python extraction path (unsupported in Rust) at both prepare and predict time. `data merge` warns if the corpora being merged disagree on it. |
+| `--recover-softclip-signal / --no-recover-softclip-signal` | disabled | In reference-anchored mode, fill chunk samples that extend past the aligned region with real soft-clipped signal instead of zeros. Default off preserves Remora-compatible behavior. Not implemented in the Rust backend, so enabling it forces the Python extraction path (and `leech predict` follows suit for models trained with it). |
 
 **Signal map refinement:**
 
@@ -321,6 +322,7 @@ from a fresh optimizer and logs a warning. It has no effect on
 | `--seq-encoding STR` | `signal_kmer` | Sequence encoding: `base_onehot` or `signal_kmer` |
 | `--encoding-fallback / --no-encoding-fallback` | auto | Allow `signal_kmer` to fall back to `base_onehot` when the corpus has no base-to-signal maps. Auto = allowed only when `--seq-encoding` was left at its default |
 | `--num-workers INT` | `0` | DataLoader workers (0=auto) |
+| `--gpus INT` | `1` | Data-parallel ranks on this node (1 = single GPU). `--batch-size` stays the **global** batch and is split across ranks, so the recipe (step count, LR schedule, accumulation) is identical at any value. Needs a job holding that many GPUs (`--gres=gpu:N`) and roughly N x the memory, since each rank loads its own copy of the corpus. Train only; `eval test` is not sharded |
 | `--standardize-features / --no-standardize-features` | disabled | Compute per-channel feature mean/std once over the training corpus and freeze them into the feature branch as an affine layer. Only models with a `feature_branch` (the ConvLSTM and TCN families) accept this |
 | `--strict-window / --no-strict-window` | disabled | Raise instead of zero-padding when the signal crop window (`left_context`/`right_context`, e.g. via `--model-config`) extends outside the stored chunk. Default logs one warning per dataset the first time it happens rather than silently training on zero-padded samples |
 | `--feature-channels LIST` | *(every corpus row)* | Comma-separated feature-channel names selecting and ordering a SUBSET of the training corpus's recorded `feature_channels` (channel ablation) -- e.g. `dwell,dwell_log,level_mean`. Lets a corpus prepared once with `data prepare --feature-channels all` be trained on different channel subsets without re-preparing. Every requested name must be in the corpus's recorded list (`prepare_config.json`, or the historical twelve if absent); an unknown or absent one is refused before training starts, naming the missing channels and the corpus's list. Applied identically to `--val-data`. Default (unset): use every row the corpus has, exactly as before this flag existed. The checkpoint's `config.json` records the SELECTED list as `feature_channels` (what `leech predict` extracts) and the corpus's full list separately as `corpus_feature_channels`, for provenance |
@@ -371,6 +373,50 @@ leech model train \
   --quantile-grad-clip \
   --scheduler cosine --warmup-epochs 2
 ```
+
+### leech model train-crf
+
+Train a CTC-CRF sequence model on a prepared corpus. Unlike `model train`,
+which fits a classifier, this fits a model that emits a *sequence*: a CRF whose
+Viterbi traceback produces one base per move.
+
+```bash
+leech model train-crf --corpus STEM [--output-dir DIR] [OPTIONS]
+```
+
+The model cannot emit the first `state_len` bases of its target (they only fix
+the initial state), so a target of length L decodes to `L - state_len` bases at
+any window width. Widening the window does not lengthen the decode.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--corpus PATH` | *(required)* | Corpus stem; reads `<corpus>_X.npy` and `<corpus>_meta.npz` |
+| `--output-dir, -o DIR` | -- | Where to write `model.pt` and `model.json` (omit to train without saving) |
+| `--config FILE` | *(packaged geometry)* | Architecture TOML |
+| `--epochs INT` | `32` | 32, not 16: a longer target is under-trained at 16 |
+| `--batch-size INT` | `256` | Batch size |
+| `--lr FLOAT` | `0.002` | Learning rate |
+| `--weight-decay FLOAT` | `1e-05` | Weight decay |
+| `--max-grad-norm FLOAT` | `2.0` | Gradient clipping norm |
+| `--seed INT` | `0` | Fixes the split, the weight init and the batch order together |
+| `--gate / --no-gate` | enabled | Apply the label-quality gate; `--no-gate` is a deliberate opt-out |
+| `--min-score FLOAT` | `66.0` | Gate: minimum quality score |
+| `--min-margin FLOAT` | `5.0` | Gate: minimum quality margin |
+| `--min-coverage FLOAT` | `0.9` | Refuse to gate a corpus scored below this fraction (an unscored read cannot pass and is dropped silently) |
+| `--test-frac FLOAT` | `0.1` | Only used when the corpus carries no split, or with `--resplit` |
+| `--resplit` | off | Ignore the corpus's own split and seed a new one |
+| `--holdout-batch STR` | -- | Train on every batch but this one and test on it (prefix match) |
+| `--chunk INT` | *(as extracted)* | Window samples |
+| `--target-len INT` | *(as extracted)* | Target length in nt |
+| `--select-tol FLOAT` | `0.25` | Ship the best epoch instead of the last when the last is worse by more than this |
+| `--always-final` | off | Always ship the last epoch, disabling `--select-tol` |
+| `--device [auto\|cuda\|cpu]` | `auto` | Compute device |
+
+Writes `model.pt` and `model.json`. The sidecar carries the standardisation
+constants, which are in neither the architecture config nor the checkpoint, so
+anything downstream that ignores it decodes silently worse.
+
+---
 
 ### leech model optimize
 

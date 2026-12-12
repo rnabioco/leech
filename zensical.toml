@@ -25,6 +25,7 @@ nav = [
   ] },
   { "Reference" = [
     { "CLI" = "reference/cli.md" },
+    { "Remora Comparison" = "remora_comparison.md" },
   ] },
   { "Pipeline" = [
     { "Overview" = "pipeline.md" },
