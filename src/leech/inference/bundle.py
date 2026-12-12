@@ -41,7 +41,7 @@ from leech.io.bam_reader import ReadInfo, count_bam_reads, iter_bam_batches
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
 from leech.model_export import deserialize_exported_model, deserialize_traced_model
-from leech.model_loading import _instantiate_model
+from leech.model_loading import _instantiate_model, strip_compile_prefix
 from leech.models.inference_wrapper import ModelInferenceWrapper, TracedModelWrapper
 from leech.preparation.reader import build_leech_read
 
@@ -368,7 +368,7 @@ def run_bundle_inference(
             m = _instantiate_model(config)
             state_dict = bundle["models"][pair]["state_dict"]
             # Strip _orig_mod. prefix from torch.compile'd state dicts
-            state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+            state_dict = strip_compile_prefix(state_dict)
             from leech.model_loading import _migrate_state_dict_keys
 
             state_dict = _migrate_state_dict_keys(state_dict)

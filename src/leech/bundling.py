@@ -17,6 +17,7 @@ from leech.model_loading import (
     _instantiate_model,
     _migrate_state_dict_keys,
     resolve_dwell_template_path,
+    strip_compile_prefix,
 )
 
 logger = logging.getLogger("leech.bundling")
@@ -72,7 +73,7 @@ def _load_checkpoint(model_dir: Path) -> dict:
 def _clean_state_dict(checkpoint: dict) -> dict:
     """Strip ``_orig_mod.`` prefix from compile and migrate legacy keys."""
     state_dict = checkpoint["model_state_dict"]
-    state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+    state_dict = strip_compile_prefix(state_dict)
     return _migrate_state_dict_keys(state_dict)
 
 
@@ -394,7 +395,7 @@ def load_model_from_multiclass_bundle(
 
     model = _instantiate_model(config)
     state_dict = model_data["state_dict"]
-    state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
+    state_dict = strip_compile_prefix(state_dict)
     state_dict = _migrate_state_dict_keys(state_dict)
     model.load_state_dict(state_dict)
     model = model.to(device)
