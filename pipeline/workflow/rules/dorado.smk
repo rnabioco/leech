@@ -232,6 +232,9 @@ rule align_rebasecalled:
 
     The -T '*' flag in samtools fastq preserves all auxiliary tags.
     The -y flag in minimap2 copies tags from input to aligned output.
+    The --MD flag writes the MD tag: leech anchors chunks to the reference
+    through it (or an indexed FASTA), and a read with neither is skipped, never
+    silently re-anchored to the basecall (rnabioco/leech#514).
     """
     input:
         bam=rules.rebasecall.output.bam,
@@ -253,14 +256,20 @@ rule align_rebasecalled:
         # Align with minimap2 copying tags to output (-y)
         # Sort and index the aligned BAM
         {params.samtools_bin} fastq -T '*' {input.bam} \
-            | {params.minimap2_bin} -ax map-ont -y {input.reference} - \
+            | {params.minimap2_bin} -ax map-ont -y --MD {input.reference} - \
             | {params.samtools_bin} sort -@ {threads} -o {output.bam} - 2>{log}
 
         # Index the aligned BAM
         {params.samtools_bin} index {output.bam}
 
-        # Verify critical tags are present
-        echo "Verifying critical tags (mv, ns, MM, ML) in aligned BAM..." >>{log}
-        {params.samtools_bin} view {output.bam} | head -n 1 | grep -o "mv:B:[^[:space:]]*" >>{log} || echo "WARNING: mv tag not found" >>{log}
-        {params.samtools_bin} view {output.bam} | head -n 1 | grep -o "ns:i:[^[:space:]]*" >>{log} || echo "WARNING: ns tag not found" >>{log}
+        # Verify critical tags are present; a BAM missing one of them is a failed step,
+        # not a warning (mv/ns feed the signal map, MD anchors it to the reference)
+        echo "Verifying critical tags (mv, ns, MD) in aligned BAM..." >>{log}
+        sample_reads=$( ({params.samtools_bin} view {output.bam} || true) | head -n 100)
+        for tag in mv ns MD; do
+            if ! printf '%s\n' "$sample_reads" | grep -q "[[:space:]]$tag:"; then
+                echo "ERROR: no $tag tag in the first aligned reads of {output.bam}" >>{log}
+                exit 1
+            fi
+        done
         """

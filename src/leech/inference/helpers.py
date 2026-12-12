@@ -32,6 +32,7 @@ from leech.constants import (
     DEFAULT_SEQ_ENCODING_FALLBACK,
 )
 from leech.features import encode_signal_kmer, encode_signal_kmer_batch, sequence_to_int
+from leech.io.reference import resolve_alignment_reference
 from leech.model_loading import load_model_from_checkpoint, resolve_dwell_template_path
 from leech.models import requires_features as _requires_features
 from leech.models import wide_features as _wide_features
@@ -2023,14 +2024,7 @@ def collect_bam_metadata_for_rust(
             cigar_list: list[tuple[int, int]] = []
             if anchor == "reference":
                 cigar_list = list(aln.cigartuples) if aln.cigartuples else []
-                if reference_sequences and aln.reference_name in reference_sequences:
-                    full_ref = reference_sequences[aln.reference_name]
-                    ref_seq = full_ref[aln.reference_start : aln.reference_end]
-                else:
-                    try:
-                        ref_seq = aln.get_reference_sequence()
-                    except Exception:
-                        ref_seq = None
+                ref_seq, _ref_source = resolve_alignment_reference(aln, reference_sequences)
 
             matches = motif_searcher.find_motif_positions(
                 aln.query_name,

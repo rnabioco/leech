@@ -46,6 +46,12 @@ from leech.io.bam_reader import (
 )
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
+from leech.io.reference import (
+    raise_if_no_reference_resolved,
+    reference_tally,
+    reset_reference_tally,
+    resolve_alignment_reference,
+)
 from leech.model_export import deserialize_exported_model, deserialize_traced_model
 from leech.model_loading import _instantiate_model, strip_compile_prefix
 from leech.models.inference_wrapper import ModelInferenceWrapper, TracedModelWrapper
@@ -541,6 +547,7 @@ def run_bundle_inference(
     n_reads = 0
     n_predicted = 0
     bam_drops = BamFilterStats()
+    reset_reference_tally()
 
     bundle_signal_config = SignalConfig(
         reverse_signal=reverse_signal,
@@ -971,14 +978,9 @@ def run_bundle_inference(
                         ref_seq = None
                         cigar_tuples = None
                         if bundle_signal_config.anchor == "reference":
-                            if reference_sequences and aln.reference_name in reference_sequences:
-                                full_ref = reference_sequences[aln.reference_name]
-                                ref_seq = full_ref[aln.reference_start : aln.reference_end]
-                            else:
-                                try:
-                                    ref_seq = aln.get_reference_sequence()
-                                except Exception:
-                                    ref_seq = None
+                            ref_seq, _ref_source = resolve_alignment_reference(
+                                aln, reference_sequences
+                            )
                             cigar_tuples = aln.cigartuples
 
                         leech_read = build_leech_read(
@@ -1086,6 +1088,10 @@ def run_bundle_inference(
     if bam_drops.total_dropped:
         logger.info(f"{bam_drops.summary()}.")
     raise_if_strand_excluded_everything(bam_drops, n_reads)
+    _tally = reference_tally()
+    if _tally:
+        logger.info(f"Reference sources: {_tally}")
+    raise_if_no_reference_resolved(_tally, anchor=anchor)
 
     logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
     logger.info(f"Output written to: {output_path}")

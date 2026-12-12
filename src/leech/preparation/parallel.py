@@ -185,6 +185,48 @@ def _process_read_chunk_worker_with_failures(
     return _process_read_infos(read_infos, config, motif_searcher)
 
 
+def _resolve_batch_references(
+    read_infos: list[ReadInfo],
+    config: PrepareConfig,
+    attrition: Counter | None,
+) -> list[ReadInfo]:
+    """Resolve every read's reference once; drop (and count) reads that have none.
+
+    Only under ``anchor="reference"``. Order is MD first, FASTA second, compared
+    when both exist (:func:`leech.io.reference.resolve_reference`). A read with
+    neither is skipped under ``no_reference``; one whose MD disagrees with the
+    FASTA under ``reference_mismatch`` -- previously both silently fell back to
+    basecall anchoring while FASTA-mode motif search still returned
+    reference-relative positions (issue #514 S4). How each resolved is counted as
+    ``reference_source:<source>`` so a run can state where its references came from.
+    """
+    if config.signal.anchor != "reference":
+        return read_infos
+    from leech.io.reference import SOURCE_MISMATCH, SOURCE_NONE, fasta_slice, resolve_reference
+
+    sequences = config.motif.reference_sequences
+    fasta_path = config.reference_fasta
+    counts = attrition if attrition is not None else Counter()
+    kept: list[ReadInfo] = []
+    for ri in read_infos:
+        fasta_seq = None
+        if sequences and ri.reference_name in sequences:
+            fasta_seq = sequences[ri.reference_name][ri.reference_start : ri.reference_end]
+        elif fasta_path is not None:
+            fasta_seq = fasta_slice(
+                fasta_path, ri.reference_name, ri.reference_start, ri.reference_end
+            )
+        seq, source = resolve_reference(ri.reference_sequence, fasta_seq)
+        counts[f"reference_source:{source}"] += 1
+        if seq is None:
+            counts["reference_mismatch" if source == SOURCE_MISMATCH else "no_reference"] += 1
+            assert source in (SOURCE_NONE, SOURCE_MISMATCH)
+            continue
+        ri.set_resolved_reference(seq)
+        kept.append(ri)
+    return kept
+
+
 def _note_attrition(
     attrition: Counter,
     read_info: ReadInfo,
@@ -235,6 +277,8 @@ def _process_read_infos(
     all_chunks: list[dict[str, np.ndarray | str | int | None]] = []
     n_failed = 0
     n_missing_from_pod5 = 0
+
+    read_infos = _resolve_batch_references(read_infos, config, attrition)
 
     # Focus-map early-skip: drop reads not in the map BEFORE the POD5
     # signal fetch and move-table parse. Without this, an 800k-read BAM
@@ -550,6 +594,7 @@ def _prepare_batch_rust_with_failures(
     if config.signal.anchor == "reference":
         cigar_tuples = []
         reference_sequences = []
+        read_infos = _resolve_batch_references(read_infos, config, attrition)
 
     # Per-read metadata for label attachment after Rust extraction
     read_meta: dict[str, dict] = {}
@@ -967,8 +1012,14 @@ def _iter_python_batches(
             )
 
 
+#: Attrition causes (issue #514 S4) for a read whose reference could not be
+#: resolved under ``anchor="reference"``: it is skipped, never re-anchored.
+REFERENCE_CAUSES = ("no_reference", "reference_mismatch")
+
 #: Causes a read can be lost to between the BAM and the corpus (issue #395).
 ATTRITION_CAUSES = (
+    "no_reference",
+    "reference_mismatch",
     "no_motif",
     "indel",
     "unmapped_junction",
@@ -1309,11 +1360,37 @@ def prepare_training_data_parallel(
     # config) looked identical in the log to a healthy run with a strict
     # motif. `failed_reads`/`failed_batches` are their own bucket now, and so
     # are reads this POD5 simply does not carry (issue #325).
+    # Reads whose reference could not be resolved are their own bucket too (#514
+    # S4): neither "no motif" nor failures, and never re-anchored.
+    reads_unresolved = sum(total_attrition.get(c, 0) for c in REFERENCE_CAUSES)
+    reference_source = {
+        k.split(":", 1)[1]: v
+        for k, v in total_attrition.items()
+        if k.startswith("reference_source:")
+    }
+    # (`getattr`: dispatch tests drive this with a bare stand-in config.)
+    anchor = getattr(getattr(config, "signal", None), "anchor", None)
+    if anchor == "reference" and total_reads > 0 and reads_unresolved >= total_reads:
+        from leech.io.reference import REFERENCE_FIXES
+
+        raise RuntimeError(
+            f"anchor=reference but none of the {total_reads} reads resolved a reference "
+            f"({total_attrition.get('no_reference', 0)} had no MD tag and no FASTA covering "
+            f"them, {total_attrition.get('reference_mismatch', 0)} disagreed with the FASTA). "
+            f"To fix: {REFERENCE_FIXES}; or use --anchor basecall."
+        )
     reads_without_motif = max(
-        0, total_reads - reads_with_chunks - total_failed_reads - total_missing_from_pod5
+        0,
+        total_reads
+        - reads_with_chunks
+        - total_failed_reads
+        - total_missing_from_pod5
+        - reads_unresolved,
     )
     stats = {
         "bam_filter": bam_stats.to_dict(),
+        "reference_source": reference_source,
+        "reads_unresolved_reference": reads_unresolved,
         "total_reads": total_reads,
         "reads_with_motif": reads_with_chunks,
         "reads_without_motif": reads_without_motif,
@@ -1353,7 +1430,13 @@ def prepare_training_data_parallel(
         f"Read yield [{backend}]: {reads_with_chunks}/{total_reads} reads produced chunks "
         f"({100.0 * reads_with_chunks / total_reads:.2f}%); "
         f"{reads_without_motif} had no motif match; "
-        f"{total_missing_from_pod5} were absent from the POD5 "
+        + (
+            f"{reads_unresolved} had no resolvable reference (skipped, not re-anchored; "
+            f"sources: {reference_source}); "
+            if reads_unresolved or reference_source
+            else ""
+        )
+        + f"{total_missing_from_pod5} were absent from the POD5 "
         f"({100.0 * total_missing_from_pod5 / total_reads:.2f}%); "
         f"{total_failed_reads} failed during processing"
         + (f" across {failed_batches} failed batch(es)" if failed_batches else "")
