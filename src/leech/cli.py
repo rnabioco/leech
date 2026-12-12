@@ -414,7 +414,7 @@ data.command_order = ("prepare", "merge")
         "Comma-separated feature-channel names selecting and ordering the "
         "corpus's feature rows (e.g. 'dwell,dwell_log,level_mean,level_skew'), "
         "or the single word 'all' for every known channel (the historical "
-        "twelve plus level_skew/level_kurtosis) -- prepare once with 'all' "
+        "twelve plus level_skew/level_kurtosis/dwell_rel) -- prepare once with 'all' "
         "and pick a subset later with 'model train --feature-channels', "
         "instead of re-preparing per ablation arm. Default: the historical "
         "twelve (dwell, dwell_log, dwell_mean, dwell_std, dwell_ratio, "

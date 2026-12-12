@@ -1259,13 +1259,14 @@ class TestAllFeatureChannelsToken:
     --feature-channels` select a subset per run without re-preparing.
     """
 
-    def test_all_feature_channels_is_default_plus_skew_kurtosis(self):
+    def test_all_feature_channels_is_default_plus_opt_in(self):
         from leech.constants import ALL_FEATURE_CHANNELS, DEFAULT_FEATURE_CHANNELS
 
         assert ALL_FEATURE_CHANNELS == [
             *DEFAULT_FEATURE_CHANNELS,
             "level_skew",
             "level_kurtosis",
+            "dwell_rel",
         ]
 
     @staticmethod

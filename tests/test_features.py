@@ -125,6 +125,17 @@ def test_compute_dwell_features():
     np.testing.assert_array_almost_equal(features["dwell_log"], np.log(dwells + 1e-6), decimal=5)
 
 
+def test_dwell_rel_is_dwell_over_read_median():
+    """`dwell_rel` (issue #396) divides by the whole read's median dwell, using
+    numpy's even-length convention, and is invariant to a uniform speed change."""
+    dwells = np.array([5, 10, 8, 12, 6, 9], dtype=np.int64)
+    feats = compute_dwell_features(dwells, window=3)
+    assert feats["dwell_rel"].dtype == np.float32
+    np.testing.assert_allclose(feats["dwell_rel"], dwells / (8.5 + 1e-6), rtol=1e-6)
+    slow = compute_dwell_features(dwells * 2, window=3)
+    np.testing.assert_allclose(slow["dwell_rel"], feats["dwell_rel"], rtol=1e-5)
+
+
 def test_compute_signal_features():
     """Test comprehensive signal feature extraction."""
     from leech.features import compute_signal_features

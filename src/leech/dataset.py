@@ -2867,7 +2867,9 @@ class LeechDataset(Dataset):
           ``log(dwell * factor) == log(dwell) + log(factor)``.
         - ``dwell_ratio`` (``dwell / dwell_mean``) is left unchanged -- both
           its numerator and denominator scale by the same factor, so the
-          ratio is invariant by construction.
+          ratio is invariant by construction. ``dwell_rel`` (``dwell`` over
+          the read's median dwell, issue #396) is invariant for the same
+          reason and is deliberately NOT rescaled here.
         - ``dwell_std`` is left unchanged -- it is not recomputed from a
           resampled window here, only the raw/mean/log channels are rescaled.
 

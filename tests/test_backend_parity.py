@@ -307,6 +307,10 @@ class TestBackendFieldParity:
             ["dwell", "level_mean"],
             ["level_skew", "dwell_log", "level_kurtosis", "kmer_expected"],
             ["level_kurtosis", "level_skew", "level_mean", "level_median", "level_std"],
+            # dwell_rel (issue #396): leech-owned, computed from the whole
+            # read's median by each backend independently.
+            ["dwell", "dwell_rel", "dwell_ratio"],
+            ["dwell_rel", "level_mean", "dwell_log"],
         ],
     )
     def test_feature_channels_custom_list(self, _rust_available, tmp_path, feature_channels):

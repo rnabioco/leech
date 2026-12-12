@@ -422,6 +422,16 @@ ablation:
   custom: {}
     # motif_only: [dwell, dwell_log, level_mean, level_std]
 
+  # Dwell-confound arms (issue #396): adds abs_dwell_off (default twelve minus
+  # dwell/dwell_log/dwell_mean/dwell_std), abs_dwell_off_rel_on (+ dwell_rel),
+  # and abs_dwell_off_rel_on_stretch (same channels, trained with
+  # --augment-time-stretch time_stretch_range). Pair with the
+  # `ablation_dwell_baseline` rule (read-median-dwell logistic floor).
+  dwell_confound: false
+  time_stretch_range: "0.8,1.25"
+  # Any other arm may opt into time-stretch augmentation: {arm_name: "MIN,MAX"}.
+  time_stretch: {}
+
   # Training seeds per arm (leech model train --seed). Differences smaller
   # than the seed-to-seed standard deviation are not evidence a channel
   # matters -- see docs/pipeline.md#channel-ablation.

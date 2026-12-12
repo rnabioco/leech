@@ -36,6 +36,7 @@ stacked into a feature matrix of shape `(F, kmer_len)`:
 | `dwell_mean`  | Mean dwell in local window                    | Move table      |
 | `dwell_std`   | Dwell standard deviation in local window      | Move table      |
 | `dwell_ratio` | Ratio of base dwell to local mean             | Move table      |
+| `dwell_rel`   | Base dwell / the read's median dwell (opt-in) | Move table      |
 | `level_mean`  | Mean signal amplitude for this base           | Signal + moves  |
 | `level_median`| Median signal amplitude for this base         | Signal + moves  |
 | `level_std`   | Signal amplitude standard deviation           | Signal + moves  |
@@ -76,6 +77,13 @@ full option description.
     The `dwell_ratio` feature (base dwell / local mean dwell) normalizes for
     read-level variation in translocation speed, making the feature more
     comparable across reads.
+
+!!! note
+    `dwell_rel` (opt-in, not in the default list; issue #396) divides each
+    base's dwell by the median dwell over the whole read, so it removes
+    per-read translocation speed -- a confound when one class translocates
+    systematically slower -- while keeping within-read shape. Select it with
+    `--feature-channels`; it is also included in `--feature-channels all`.
 
 ### Channel ablation
 

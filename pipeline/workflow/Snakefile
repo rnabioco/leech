@@ -255,3 +255,9 @@ if config.get("use_channel_ablation", False):
             METRICS_DIR + "/ablation/aggregate/channel_ablation_summary.txt"
             if AA_PAIRS
             else [],
+            expand(
+                METRICS_DIR + "/ablation/pairwise/{pair}/dwell_baseline.json",
+                pair=AA_PAIRS,
+            )
+            if (config.get("ablation") or {}).get("dwell_confound", False)
+            else [],

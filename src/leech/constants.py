@@ -180,12 +180,15 @@ DEFAULT_FEATURE_CHANNELS: list[str] = [
 # Every channel name either backend (Rust via escapepod's `FeatureChannel`,
 # Python via `compute_dwell_features`/`compute_signal_features`) knows how to
 # compute. `level_skew`/`level_kurtosis` (escapepod-rs#396) are known but not
-# in the default list -- opt in with `--feature-channels`. `data prepare`
+# in the default list -- opt in with `--feature-channels`. `dwell_rel`
+# (`dwell / read_median_dwell`, issue #396) is leech's own, opt-in the same
+# way and appended LAST so existing positions in `all` corpora do not move;
+# escapepod has no such row, so the Rust glue computes it (types.rs). `data prepare`
 # refuses any name outside this set before touching a read (issue #358); a
 # typo here would otherwise silently vanish at `merge_feature_channels`
 # instead of raising.
 KNOWN_FEATURE_CHANNELS: frozenset[str] = frozenset(
-    [*DEFAULT_FEATURE_CHANNELS, "level_skew", "level_kurtosis"]
+    [*DEFAULT_FEATURE_CHANNELS, "level_skew", "level_kurtosis", "dwell_rel"]
 )
 
 # `leech data prepare --feature-channels all` expands to this (issue #358
@@ -194,7 +197,12 @@ KNOWN_FEATURE_CHANNELS: frozenset[str] = frozenset(
 # list, never as the literal word "all", so every downstream reader
 # (`model train`, `leech predict`, `data merge`) sees ordinary channel names
 # and needs no special case for the token.
-ALL_FEATURE_CHANNELS: list[str] = [*DEFAULT_FEATURE_CHANNELS, "level_skew", "level_kurtosis"]
+ALL_FEATURE_CHANNELS: list[str] = [
+    *DEFAULT_FEATURE_CHANNELS,
+    "level_skew",
+    "level_kurtosis",
+    "dwell_rel",
+]
 
 # The only channels `merge_feature_channels` (chunking/extractor.py) ever
 # drops from a recorded list -- silently, when no k-mer level table is
