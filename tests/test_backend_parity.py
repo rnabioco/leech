@@ -417,6 +417,38 @@ class TestBackendFieldParity:
         )
         _assert_npz_parity(py, rs)
 
+    def test_signal_context_bases_whole_construct(self, _rust_available, tmp_path):
+        """The global-context corpus geometry (issue #412): `--signal-context-bases
+        130 24 --signal-len 8192 --feature-start -130 --feature-end 24`.
+
+        Unlike `test_signal_context_bases`, which sizes `signal_len` so the
+        fixtures centre-crop, 8192 is wide enough that every window fits: the
+        signal must be right-padded and NEVER centre-cropped (a centre-crop
+        would silently cut the 3' end of slow reads). Asserts both, so a
+        fixture or geometry change cannot leave this parity check passing
+        while exercising the wrong branch.
+        """
+        left_bases, right_bases, signal_len = 130, 24, 8192
+        py, rs = _run_both_backends(
+            _config(
+                signal_context_bases=(left_bases, right_bases),
+                signal_len=signal_len,
+                feature_start=-left_bases,
+                feature_end=right_bases,
+            ),
+            tmp_path,
+        )
+        signals = py["signals_flat"] if "signals_flat" in py else py["signals"]
+        for name, npz in (("python", py), ("rust", rs)):
+            rows = npz["signals_flat"] if "signals_flat" in npz else npz["signals"]
+            assert all(np.asarray(r).size == signal_len for r in rows), name
+            n_padded = sum(1 for r in rows if np.asarray(r)[-1] == 0.0)
+            n_dense = sum(1 for r in rows if not np.any(np.asarray(r) == 0.0))
+            assert n_padded > 0, f"{name}: no right-padded row; test is vacuous"
+            assert n_dense == 0, f"{name}: {n_dense} chunk(s) look centre-cropped"
+        assert len(signals) > 0
+        _assert_npz_parity(py, rs)
+
     def test_signal_context_bases_edge_padding(self, _rust_available, tmp_path):
         """Base-defined window, the read-edge clamp case (CLAUDE.md's fixture-
         reach note): `(L, R)` wide enough that every fixture read's window
