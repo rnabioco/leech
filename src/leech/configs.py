@@ -221,7 +221,6 @@ class PrepareConfig:
             # sidecar written before this, whose corpus processed reverse-strand
             # reads as forward.
             "strand_policy": STRAND_POLICY,
-
             "chemistry_verification": self.chemistry_verification,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,
