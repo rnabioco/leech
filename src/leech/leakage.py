@@ -105,14 +105,15 @@ def table_kmer_len(table_path: Path) -> int:
     raise ValueError(f"no k-mer rows found in {table_path}")
 
 
-def refiner_lookahead(kmer_len: int, center_idx: int = -1) -> int:
+def refiner_lookahead(kmer_len: int, center_idx: int | None = None) -> int:
     """Bases past a position that its expected level still depends on.
 
-    ``kmer_len - 1 - center_idx``, with the same ``center_idx < 0`` default as
-    ``SigMapRefiner`` (``kmer_len // 2``).
+    ``kmer_len - 1 - center_idx``, with the same default as ``SigMapRefiner``
+    (``None`` or a legacy negative -> ``kmer_len // 2``). A table whose levels
+    sit at index 6 of a 9-mer has lookahead 2, not 4: using the midpoint's
+    would over-refuse a window that is in fact clear.
     """
-    if center_idx < 0:
-        center_idx = kmer_len // 2
+    center_idx = kmer_len // 2 if center_idx is None or center_idx < 0 else int(center_idx)
     return kmer_len - 1 - center_idx
 
 
