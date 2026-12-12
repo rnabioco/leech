@@ -245,7 +245,7 @@ plt.ylabel("Right Context (samples, 5')")
 plt.savefig("grid_heatmap.png", dpi=300, bbox_inches="tight")
 ```
 
-Example R script (from grid-search.md):
+Example R script:
 
 ```r title="R" linenums="1"
 library(ggplot2)
@@ -292,7 +292,7 @@ After finding optimal parameters on synthetic data:
 1. Train final model with optimal context
 2. Validate on biological replicates
 3. Check for clear separation between classes
-4. Calibrate with mixture models (see grid-search.md)
+4. Calibrate with mixture models
 
 ## Troubleshooting
 

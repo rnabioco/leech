@@ -16,7 +16,9 @@ Read IDs must match exactly between the POD5 and BAM files.
 
 ## Basic preparation
 
-Extract training chunks centered on a sequence motif:
+Extract training chunks centered on a sequence motif. `--motif` has no default;
+`CCAGGC` (the tRNA 3' end) is used as the running example throughout this page,
+so substitute your own:
 
 ```bash
 leech data prepare \
@@ -356,8 +358,8 @@ boundary.
 
 If you plan to search over dwell offsets during grid search, prepare data with a
 wider feature window using `--feature-start` and `--feature-end`. These set the
-feature window bounds as signed offsets from the focus base (negative = upstream,
-into the body of the read; positive = downstream, toward the adaptor). The
+feature window bounds as signed offsets from the focus base (negative = upstream, 5' of the focus base;
+positive = downstream, 3' of it). The
 defaults are `-5` and `5` (i.e., `±kmer_context`).
 
 ```bash

@@ -43,7 +43,7 @@ uv run leech data prepare \
 - `--pod5`: Path to POD5 file with raw signal
 - `--bam`: Path to BAM file with alignments and move tables
 - `--output-dir`: Directory to save training chunks
-- `--motif`: Sequence motif to center on (e.g., "CCAGGC" for tRNA 3' end)
+- `--motif`: Sequence motif to center on. There is no default; `CCAGGC` (tRNA 3' end) is only this tutorial's example, so substitute your own
 - `--motif-offset`: Position within motif to focus on (0-indexed)
 - `--label`: Label identifier for this sample (e.g., `Ala`, `charged`); a string, not necessarily 0/1
 

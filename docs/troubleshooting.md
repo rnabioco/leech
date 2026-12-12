@@ -23,7 +23,7 @@ Extracted 0 training chunks
 
 2. **Motif not found.** Check that your motif exists in the reference:
    ```bash
-   grep -c CCAGGC reference.fa
+   grep -c YOURMOTIF reference.fa
    ```
 
 3. **All reads filtered.** Lower `--min-mapq` or check alignment rates.
