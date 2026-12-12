@@ -23,7 +23,8 @@ use crate::pod5_io::PreloadedSignals;
 #[cfg(feature = "test-utils")]
 use super::signal_mapping::compute_ref_to_signal;
 use super::types::{
-    ChunkResult, PipelineConfig, build_anchor, build_config, resolve_signal_context_bases,
+    ChunkResult, PipelineConfig, build_anchor, build_config, read_rows_with_rel,
+    resolve_signal_context_bases,
 };
 
 /// One inference chunk returned to Python: (signal, seq_encoding, features?, read_id, base_idx).
@@ -75,7 +76,7 @@ fn process_one_read(
         Some(p) => p,
         None => return vec![],
     };
-    let rows = chunk::read_rows(&processed, &cfg.spec);
+    let rows = read_rows_with_rel(&processed, cfg);
     let n_bases = processed.n_bases();
     let num_features = cfg.spec.feature_channels.len();
     let dwell_width = cfg.spec.feature_width();
@@ -893,7 +894,7 @@ mod tests {
         let n_bases = processed.n_bases();
         let base_idx: i64 = 2;
         let bi = base_idx as usize;
-        let rows = chunk::read_rows(&processed, &cfg.spec);
+        let rows = read_rows_with_rel(&processed, cfg);
 
         // Verbatim copy of process_one_read's per-chunk spec construction.
         let (sample_start, sample_end) =

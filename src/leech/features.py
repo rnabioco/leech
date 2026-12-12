@@ -19,12 +19,14 @@ Core Functions:
     normalize_read_signal(): Normalize raw signal using median-MAD, z-score, or quantile
 
 Feature Engineering:
-    Dwell features (5 total):
+    Dwell features (5 default, plus opt-in dwell_rel):
     - dwell: Raw dwell time (number of signal samples per base)
     - dwell_log: Log-transformed dwell time
     - dwell_mean: Mean dwell in sliding window
     - dwell_std: Std dev of dwell in sliding window
     - dwell_ratio: Ratio to mean dwell time
+    - dwell_rel: Dwell over the read's median dwell (opt-in via
+      --feature-channels; not in the default list; issue #396)
 
     Signal features (6 available, 4 in the default channel list):
     - level_mean: Mean signal level per base
@@ -648,6 +650,8 @@ def compute_dwell_features(dwells: np.ndarray, window: int = 5) -> dict[str, np.
             - 'dwell_mean': local mean in window
             - 'dwell_std': local std in window
             - 'dwell_ratio': ratio to local mean
+            - 'dwell_rel': ratio to the read's own median dwell (issue #396;
+              opt-in, not in the default channel list)
     """
     # Avoid log(0) by adding small epsilon
     eps = 1e-6
@@ -668,12 +672,21 @@ def compute_dwell_features(dwells: np.ndarray, window: int = 5) -> dict[str, np.
     # stacks every channel into (issue #275).
     dwell_ratio = (dwells / (dwell_mean + eps)).astype(np.float32)
 
+    # Per-read translocation-speed normalization (issue #396): divide by the
+    # median over ALL mapped bases of the read, not the chunk or the 5-base
+    # window, so it removes read-level speed and keeps within-read shape. Same
+    # eps as dwell_ratio; the Rust backend computes the same median
+    # (numpy convention: mean of the two middle values) over the same row.
+    read_median = float(np.median(dwells)) if dwells.size else 0.0
+    dwell_rel = (dwells / (read_median + eps)).astype(np.float32)
+
     return {
         "dwell": dwells.astype(np.float32),
         "dwell_log": dwell_log.astype(np.float32),
         "dwell_mean": dwell_mean,
         "dwell_std": dwell_std,
         "dwell_ratio": dwell_ratio,
+        "dwell_rel": dwell_rel,
     }
 
 

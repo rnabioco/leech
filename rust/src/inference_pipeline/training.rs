@@ -22,7 +22,8 @@ use escapepod_signal::seq_encoding::KmerContext;
 use crate::kmer_levels::KmerLevels;
 
 use super::types::{
-    PipelineConfig, TrainingChunkResult, build_anchor, build_config, resolve_signal_context_bases,
+    PipelineConfig, TrainingChunkResult, build_anchor, build_config, read_rows_with_rel,
+    resolve_signal_context_bases,
 };
 
 /// Raw per-base dwell, straight from the map -- not one of `ChunkSpec`'s
@@ -111,7 +112,7 @@ fn extract_training_chunks_from_read(
     cfg: &PipelineConfig<'_>,
     signal_context_bases: Option<(i64, i64)>,
 ) -> Vec<TrainingChunkResult> {
-    let rows = chunk::read_rows(processed, &cfg.spec);
+    let rows = read_rows_with_rel(processed, cfg);
     let n_bases = processed.n_bases();
     let dwells = raw_dwells(processed);
     let num_features = cfg.spec.feature_channels.len();

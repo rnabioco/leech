@@ -25,6 +25,9 @@ duplicating large derived corpora).
 
 from leech.constants import DEFAULT_FEATURE_CHANNELS
 
+ABSOLUTE_DWELL_CHANNELS = ("dwell", "dwell_log", "dwell_mean", "dwell_std")
+DEFAULT_TIME_STRETCH = "0.8,1.25"
+
 
 def _build_ablation_arms():
     """Resolve the `ablation:` config block into {arm_name: [channels]}.
@@ -64,6 +67,18 @@ def _build_ablation_arms():
             )
         arms[name] = baseline + extra
 
+    # Dwell-confound arms (issue #396), opt-in via ablation.dwell_confound.
+    # "Absolute dwell" = every channel in samples/base, not a ratio: dwell,
+    # dwell_log, dwell_mean, dwell_std. dwell_ratio is already local-relative.
+    # All three arms read the SAME all-channel corpus (dwell_rel is in "all").
+    if ablation_cfg.get("dwell_confound", False):
+        no_abs = [c for c in baseline if c not in ABSOLUTE_DWELL_CHANNELS]
+        arms["abs_dwell_off"] = no_abs
+        arms["abs_dwell_off_rel_on"] = no_abs + ["dwell_rel"]
+        # Same channels as abs_dwell_off_rel_on; the arm differs only by the
+        # --augment-time-stretch flag (see ABLATION_TIME_STRETCH below).
+        arms["abs_dwell_off_rel_on_stretch"] = no_abs + ["dwell_rel"]
+
     custom = ablation_cfg.get("custom") or {}
     for name, channels in custom.items():
         if name in arms:
@@ -80,6 +95,27 @@ ABLATION_ARMS = _build_ablation_arms()
 ABLATION_ARM_NAMES = list(ABLATION_ARMS.keys())
 ABLATION_SEEDS = (config.get("ablation") or {}).get("seeds", [1, 2, 3, 4, 5, 6])
 ABLATION_BASELINE_ARM = "baseline"
+
+# arm -> "MIN,MAX" for `leech model train --augment-time-stretch` (issue
+# #396). The built-in dwell-confound stretch arm uses `time_stretch_range`;
+# any other arm opts in via `ablation.time_stretch: {arm: "MIN,MAX"}`.
+ABLATION_TIME_STRETCH = dict((config.get("ablation") or {}).get("time_stretch") or {})
+if "abs_dwell_off_rel_on_stretch" in ABLATION_ARMS:
+    ABLATION_TIME_STRETCH.setdefault(
+        "abs_dwell_off_rel_on_stretch",
+        (config.get("ablation") or {}).get("time_stretch_range", DEFAULT_TIME_STRETCH),
+    )
+for _arm in ABLATION_TIME_STRETCH:
+    if _arm not in ABLATION_ARMS:
+        raise WorkflowError(
+            f"ablation.time_stretch names arm '{_arm}', which is not an arm "
+            f"({ABLATION_ARM_NAMES})"
+        )
+
+
+def _time_stretch_arg(arm):
+    rng = ABLATION_TIME_STRETCH.get(arm)
+    return f"--augment-time-stretch {rng}" if rng else ""
 
 
 rule ablation_prepare_chunks:
@@ -211,6 +247,7 @@ rule ablation_train:
         lr=config.get("learning_rate", 0.001),
         early_stopping=config.get("early_stopping_patience", 5),
         device="cpu" if config.get("use_cpu_training", False) else "cuda",
+        stretch_arg=lambda wildcards: _time_stretch_arg(wildcards.arm),
     # --resume points at the undeclared rolling checkpoint (model_resume.pt),
     # not either declared output -- see train_pairwise_aa in train.smk and
     # leech#330 for why. Placed above shell: rather than between it and the
@@ -228,6 +265,7 @@ rule ablation_train:
             --motif {params.motif} \
             --motif-offset {params.motif_offset} \
             --feature-channels {params.channels} \
+            {params.stretch_arg} \
             --seed {wildcards.seed} \
             --epochs {params.epochs} \
             --batch-size {params.batch_size} \
@@ -305,3 +343,29 @@ rule ablation_aggregate:
         baseline_arm=ABLATION_BASELINE_ARM,
     script:
         "../scripts/aggregate_ablation.py"
+
+
+rule ablation_dwell_baseline:
+    """Logistic regression on read-median dwell alone (issue #396).
+
+    The floor a dwell-bearing arm must beat: it sees only the read's
+    translocation speed, on the same run-held-out train/test split the arms
+    use. No GPU, no seeds -- one deterministic number per pair. The read
+    median is recovered from the all-channel corpus's dwell / dwell_rel rows
+    (see leech.dwell_baseline).
+    """
+    input:
+        train=CHUNKS_DIR + "/merged/pairwise/{pair}/ablation/all_channels/train.npz",
+        test=CHUNKS_DIR + "/merged/pairwise/{pair}/ablation/all_channels/test.npz",
+    output:
+        metrics=METRICS_DIR + "/ablation/pairwise/{pair}/dwell_baseline.json",
+    log:
+        METRICS_DIR + "/ablation/pairwise/{pair}/dwell_baseline.log",
+    shell:
+        """
+        uv run python -m leech.dwell_baseline \
+            --train-data {input.train} \
+            --test-data {input.test} \
+            --output {output.metrics} \
+            2>&1 | tee {log}
+        """

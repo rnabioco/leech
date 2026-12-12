@@ -104,6 +104,52 @@ pub(super) struct PipelineConfig<'a> {
     /// (issue #189's class of bug: two representations of a window width
     /// that can silently diverge).
     pub(super) kmer_context: i64,
+    /// Positions in `spec.feature_channels` that are leech's own `dwell_rel`
+    /// row (`dwell / read_median_dwell`, issue #396). escapepod has no such
+    /// channel, so those slots are requested as plain `Dwell` and rewritten
+    /// by [`read_rows_with_rel`] once the whole read's row exists -- the only
+    /// place the read-level median is available. Python's counterpart is
+    /// `features.compute_dwell_features`.
+    pub(super) dwell_rel_slots: Vec<usize>,
+}
+
+/// Name of the leech-owned per-read-normalized dwell channel.
+pub(super) const DWELL_REL: &str = "dwell_rel";
+
+/// Epsilon shared with `dwell_ratio` (`escapepod_signal::chunk`'s
+/// `DWELL_EPS`, `features.compute_dwell_features`'s `eps`).
+const DWELL_REL_EPS: f64 = 1e-6;
+
+/// `chunk::read_rows` plus leech's `dwell_rel` rows.
+///
+/// Each slot in `cfg.dwell_rel_slots` arrives holding the plain per-base dwell
+/// (it was requested as `FeatureChannel::Dwell`); it is replaced by
+/// `dwell / (median + eps)`, the median taken over every mapped base of the
+/// read with numpy's convention (mean of the two middle values). Computed in
+/// f64 and cast, matching Python.
+pub(super) fn read_rows_with_rel(
+    processed: &chunk::ProcessedRead,
+    cfg: &PipelineConfig<'_>,
+) -> chunk::ReadRows {
+    let mut rows = chunk::read_rows(processed, &cfg.spec);
+    for &slot in &cfg.dwell_rel_slots {
+        let row = &mut rows.feature_rows[slot];
+        if row.is_empty() {
+            continue;
+        }
+        let mut sorted: Vec<f64> = row.iter().map(|&d| f64::from(d)).collect();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let n = sorted.len();
+        let median = if n % 2 == 1 {
+            sorted[n / 2]
+        } else {
+            (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+        };
+        for d in row.iter_mut() {
+            *d = (f64::from(*d) / (median + DWELL_REL_EPS)) as f32;
+        }
+    }
+    rows
 }
 
 /// Build the shared config from the parameters common to all three pyo3
@@ -196,6 +242,7 @@ pub(super) fn build_config<'a>(
     let feat_end = feature_end.unwrap_or(kmer_context);
 
     let mut feature_channels = Vec::new();
+    let mut dwell_rel_slots = Vec::new();
     if compute_features {
         // The configured list (rnabioco/leech#358) -- `None` (a config/caller
         // that predates the feature) falls back to the historical twelve, in
@@ -215,6 +262,11 @@ pub(super) fn build_config<'a>(
             }
         };
         for name in names {
+            if name == DWELL_REL {
+                dwell_rel_slots.push(feature_channels.len());
+                feature_channels.push(FeatureChannel::Dwell);
+                continue;
+            }
             let ch = FeatureChannel::from_name(name).ok_or_else(|| {
                 PyValueError::new_err(format!(
                     "unrecognised feature channel {name:?} (known: {})",
@@ -279,6 +331,7 @@ pub(super) fn build_config<'a>(
         skmer_ctx,
         signal_context_left,
         kmer_context,
+        dwell_rel_slots,
     })
 }
 
