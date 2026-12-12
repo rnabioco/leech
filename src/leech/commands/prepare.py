@@ -251,6 +251,13 @@ def handle_prepare(
             "which is exact."
         )
 
+    # Then against the data itself (issue #514 S5): POD5 run info and the BAM
+    # header's basecaller model. A contradiction raises, and so does DNA data
+    # with no --chemistry; missing metadata is recorded as unverified.
+    from leech.chemistry import verify_chemistry_against_data
+
+    chemistry_verification = verify_chemistry_against_data(chemistry, pod5, bam)
+
     resolved_signal_len: int | None = None
     if signal_context_bases is not None:
         left_bases, right_bases = signal_context_bases
@@ -480,6 +487,7 @@ def handle_prepare(
         label_divergence=label_divergence_block,
         samples_per_base=samples_per_base_block,
         chemistry=chemistry,
+        chemistry_verification=chemistry_verification,
     )
 
     # Write preparation config sidecar for downstream provenance

@@ -199,6 +199,10 @@ class PrepareConfig:
     #: Declared sequencing chemistry (``--chemistry``), or None when not declared (#148).
     chemistry: str | None = None
 
+    #: ``leech.chemistry.verify_chemistry``'s record of what the POD5/BAM said
+    #: against the declared chemistry (issue #514 S5); None when not checked.
+    chemistry_verification: dict | None = None
+
     def to_dict(self) -> dict:
         """Serialize to a JSON-safe dict (excludes non-serializable fields)."""
         kmer_table_sha256: str | None = None
@@ -217,6 +221,8 @@ class PrepareConfig:
             # sidecar written before this, whose corpus processed reverse-strand
             # reads as forward.
             "strand_policy": STRAND_POLICY,
+
+            "chemistry_verification": self.chemistry_verification,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,
             "refine_signal_map": self.signal.refine_signal_map,

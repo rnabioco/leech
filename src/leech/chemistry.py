@@ -16,17 +16,26 @@ custom as flags         as flags         ``--kmer-table`` if refining
 ====== ================ ================ ===========================
 
 Omitting ``--chemistry`` keeps the historical RNA004 behaviour so existing runs
-produce identical output, but warns when it is the implicit defaults being relied on.
+produce identical output, but warns when it is the implicit defaults being relied
+on -- unless the data says it is DNA, which raises (issue #514, D2).
+
+The declared chemistry is then **verified against the data** (:func:`verify_chemistry`):
+the POD5 run info (sequencing kit, sample rate, experiment type) and the BAM
+header's basecaller model. A contradiction raises; metadata that is absent is
+"unverified", logged and recorded, never guessed. The chemistry name is
+provenance; the resolved values are the contract (:mod:`leech.contract`).
 """
 
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-CHEMISTRIES = ("rna004", "dna-r10", "custom")
+CHEMISTRIES = ("rna004", "dna-r10", "custom")  # == REGISTRY plus "custom"
 
 #: Translocation-rate bounds in samples/base, ``(floor, ceiling)``, per chemistry
 #: (issue #514, D8). ``floor`` is the fastest read the label-divergence guard
@@ -135,3 +144,146 @@ def enforce_chemistry(
             "Pass --kmer-table or --no-refine-signal-map."
         )
     return kmer_table
+
+
+# ---------------------------------------------------------------------------
+# Registry and verification against the data (issue #514, S5)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChemistrySpec:
+    """What a chemistry's own run metadata looks like."""
+
+    name: str
+    molecule: str  # "rna" | "dna"
+    kit_pattern: re.Pattern[str]
+    experiment_types: frozenset[str]
+    sample_rates: frozenset[int]
+    model_pattern: re.Pattern[str]
+
+
+#: Verifiable chemistries. ``custom`` is deliberately absent: it declares nothing.
+REGISTRY: dict[str, ChemistrySpec] = {
+    "rna004": ChemistrySpec(
+        name="rna004",
+        molecule="rna",
+        kit_pattern=re.compile(r"^sqk-rna004"),
+        experiment_types=frozenset({"rna"}),
+        sample_rates=frozenset({4000}),
+        model_pattern=re.compile(r"^rna004_"),
+    ),
+    # R10.4.1 E8.2 400 bps simplex: the 4 kHz fixture and dorado v5 (5 kHz).
+    # R9.4.1, 260 bps, duplex and RNA002 are out of scope (D9).
+    "dna-r10": ChemistrySpec(
+        name="dna-r10",
+        molecule="dna",
+        kit_pattern=re.compile(r"^sqk-[a-z]+114"),
+        experiment_types=frozenset({"genomic_dna", "dna", "dna_modbases"}),
+        sample_rates=frozenset({4000, 5000}),
+        model_pattern=re.compile(r"^dna_r10\.4\.1_"),
+    ),
+}
+
+_ANY_RNA_KIT = re.compile(r"^sqk-rna")
+_ANY_DNA_KIT = re.compile(r"^sqk-(?!rna)[a-z]+\d{3}")
+
+
+def _molecule_evidence(run, models: set[str]) -> dict[str, str]:
+    """``source -> "rna"|"dna"`` for each piece of metadata that says which."""
+    evidence: dict[str, str] = {}
+    for exp in run.experiment_types:
+        if exp == "rna":
+            evidence[f"experiment_type={exp}"] = "rna"
+        elif "dna" in exp:
+            evidence[f"experiment_type={exp}"] = "dna"
+    for kit in run.kits:
+        if _ANY_RNA_KIT.match(kit):
+            evidence[f"sequencing_kit={kit}"] = "rna"
+        elif _ANY_DNA_KIT.match(kit):
+            evidence[f"sequencing_kit={kit}"] = "dna"
+    for model in models:
+        if model.startswith("rna"):
+            evidence[f"basecaller_model={model}"] = "rna"
+        elif model.startswith("dna"):
+            evidence[f"basecaller_model={model}"] = "dna"
+    return evidence
+
+
+def verify_chemistry(chemistry: str | None, run, models: set[str]) -> dict:
+    """Check a declared chemistry against the run's own metadata.
+
+    Returns a record for ``prepare_config.json``::
+
+        {"status": "verified" | "unverified" | "not_applicable",
+         "evidence": {...}, "unverified": [...]}
+
+    Raises ``ValueError`` on a contradiction: the data says the other molecule,
+    a k-mer-incompatible basecaller model (R9.4.1 under ``dna-r10``), or a
+    sample rate the chemistry does not run at. With no chemistry declared, data
+    that says DNA raises too -- the legacy direct-RNA defaults (reversed signal,
+    RNA004 table) would otherwise be applied to it without a word (the #148 hole).
+    """
+    evidence = _molecule_evidence(run, models)
+    seen = {
+        "sequencing_kit": sorted(run.kits),
+        "sample_rate": sorted(run.sample_rates),
+        "experiment_type": sorted(run.experiment_types),
+        "basecaller_model": sorted(models),
+    }
+    molecules = set(evidence.values())
+
+    if chemistry is None:
+        if molecules == {"dna"}:
+            raise ValueError(
+                "No --chemistry given, but the data says DNA "
+                f"({', '.join(sorted(evidence))}). The implicit defaults are direct RNA "
+                "(reversed signal, bundled RNA004 level table); pass --chemistry dna-r10."
+            )
+        return {"status": "not_applicable", "evidence": seen, "unverified": []}
+    if chemistry == "custom" or chemistry not in REGISTRY:
+        return {"status": "not_applicable", "evidence": seen, "unverified": []}
+
+    spec = REGISTRY[chemistry]
+    wrong = {src: mol for src, mol in evidence.items() if mol != spec.molecule}
+    if wrong:
+        raise ValueError(
+            f"--chemistry {chemistry} contradicts the data: "
+            + ", ".join(f"{src} says {mol}" for src, mol in sorted(wrong.items()))
+            + f" (expected {spec.molecule}). Declare the chemistry the data was sequenced "
+            "with, or --chemistry custom to opt out of verification."
+        )
+    bad_models = sorted(m for m in models if not spec.model_pattern.match(m))
+    if bad_models:
+        raise ValueError(
+            f"--chemistry {chemistry} contradicts the basecaller model(s) in the BAM header: "
+            f"{bad_models} (expected a model matching {spec.model_pattern.pattern})."
+        )
+    bad_rates = sorted(r for r in run.sample_rates if r not in spec.sample_rates)
+    if bad_rates:
+        raise ValueError(
+            f"--chemistry {chemistry} runs at {sorted(spec.sample_rates)} Hz, but the POD5 "
+            f"says {bad_rates} Hz."
+        )
+    bad_kits = sorted(k for k in run.kits if not spec.kit_pattern.match(k))
+    if bad_kits:
+        raise ValueError(
+            f"--chemistry {chemistry} contradicts the sequencing kit(s) in the POD5: {bad_kits}."
+        )
+
+    unverified = [name for name, vals in seen.items() if not vals]
+    status = "verified" if not unverified else "unverified"
+    if unverified:
+        logger.info(
+            "--chemistry %s is unverified against: %s (no such metadata in the POD5/BAM).",
+            chemistry,
+            ", ".join(unverified),
+        )
+    return {"status": status, "evidence": seen, "unverified": unverified}
+
+
+def verify_chemistry_against_data(chemistry: str | None, pod5: Path, bam: Path) -> dict:
+    """:func:`verify_chemistry` over a POD5 source and a BAM header."""
+    from leech.io.run_info import read_basecaller_models, read_run_metadata
+
+    return verify_chemistry(chemistry, read_run_metadata(pod5), read_basecaller_models(bam))
