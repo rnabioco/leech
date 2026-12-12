@@ -355,6 +355,7 @@ def run_inference(
     output_format: str = "bam",
     copy_tags: list[str] | None = None,
     parameter_sources: dict[str, bool] | None = None,
+    kmer_table: Path | None = None,
 ) -> None:
     """
     Run inference on POD5 and BAM files.
@@ -448,6 +449,7 @@ def run_inference(
         base_justify=base_justify,
         anchor=anchor,
         reference_fasta=reference_fasta,
+        reverse_signal=reverse_signal,
         default_refine_scale_iters=-1 if is_remora else 2,
         parameter_sources=parameter_sources,
         model_dwell_margin=lambda: (
@@ -475,6 +477,8 @@ def run_inference(
     base_justify = spec.base_justify
     anchor = spec.anchor
     reference_fasta = spec.reference_fasta
+    # From here on the model's own orientation, not the CLI default (#514 S2).
+    reverse_signal = spec.reverse_signal
 
     # Load per-AA dwell templates if this checkpoint was trained with them
     # (issue #370). `run_bundle_inference` has always done this;
@@ -495,12 +499,10 @@ def run_inference(
     refine_signal_map = spec.refine_signal_map
     signal_refiner = None
     if refine_signal_map:
-        from leech.data import get_kmer_table
-        from leech.inference.helpers import _warn_if_kmer_table_drifted
+        from leech.inference.helpers import resolve_inference_kmer_table
         from leech.signal_refine import SigMapRefiner
 
-        kmer_table_path = get_kmer_table()
-        _warn_if_kmer_table_drifted(config.get("kmer_table_sha256"), kmer_table_path)
+        kmer_table_path = resolve_inference_kmer_table(spec.kmer_table_sha256, kmer_table)
         signal_refiner = SigMapRefiner.from_table(
             kmer_table_path,
             half_bandwidth=spec.refine_half_bandwidth,
