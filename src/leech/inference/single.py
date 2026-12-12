@@ -523,8 +523,9 @@ def run_inference(
     total_reads = 0
     total_predictions = 0
 
-    if hasattr(model_wrapper, "model"):
-        model_wrapper.model.eval()
+    inner_model = getattr(model_wrapper, "model", None)
+    if isinstance(inner_model, torch.nn.Module):
+        inner_model.eval()
     if hasattr(model_wrapper, "eval"):
         model_wrapper.eval()
 

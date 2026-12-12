@@ -1112,7 +1112,9 @@ def train(
     # different model input. Taking the default is the case that deserves the
     # fallback, and only that one (#230).
     if encoding_fallback is None:
-        source = click.get_current_context().get_parameter_source("seq_encoding")
+        ctx = click.get_current_context()
+        assert ctx is not None  # raises RuntimeError itself outside a click context
+        source = ctx.get_parameter_source("seq_encoding")
         encoding_fallback = source is ParameterSource.DEFAULT
 
     handle_train(
@@ -2158,6 +2160,7 @@ def predict(
     # `--motif-offset 0`) must still be checked against the model config
     # rather than silently losing to it -- see InferenceSpec.from_config.
     _ctx = click.get_current_context()
+    assert _ctx is not None  # raises RuntimeError itself outside a click context
     parameter_sources = {
         name: _ctx.get_parameter_source(name) is ParameterSource.COMMANDLINE
         for name in ("motif", "motif_offset", "base_justify", "anchor")

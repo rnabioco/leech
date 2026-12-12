@@ -151,7 +151,8 @@ class AdaptiveAvgPool1d(nn.AdaptiveAvgPool1d):
             (size,) = size
         return int(size)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    # `x`, not torch's `input`: every module here takes its tensor positionally.
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # ty: ignore[lost-keyword-for-regular-parameter]
         length = x.shape[-1]
         if not isinstance(length, int):
             # The pooled axis is not a concrete length, so the bin edges are

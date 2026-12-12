@@ -202,6 +202,11 @@ known-first-party = ["leech"]
 quote-style = "double"
 indent-style = "space"
 
+[tool.ty.src]
+# Match CI (`ty check src/leech/`), so a bare `ty check` does not also report on
+# tests/, pipeline/ and the vulture whitelist (bare names by design).
+include = ["src/leech"]
+
 [tool.ty.rules]
 # Ignore PyTorch nn.Module attribute assignment false positives
 # PyTorch uses custom __setattr__ which ty doesn't understand

@@ -1448,6 +1448,7 @@ class Trainer:
         on this path.
         """
         weight = self.criterion.weight
+        assert isinstance(weight, torch.Tensor)  # only a weighted loss reaches here
         numerator = nn.functional.cross_entropy(
             logits,
             targets,
@@ -3075,7 +3076,11 @@ def train_model(
     # both need JSON-serializable values.
     feature_mean_list: list[float] | None = None
     feature_std_list: list[float] | None = None
-    if standardize_features and train_dataset.feature_mean is not None:
+    if (
+        standardize_features
+        and train_dataset.feature_mean is not None
+        and train_dataset.feature_std is not None
+    ):
         feature_mean_list = train_dataset.feature_mean.tolist()
         feature_std_list = train_dataset.feature_std.tolist()
     elif standardize_features and train_dataset._needs_features:

@@ -5,6 +5,7 @@ Model evaluation and testing utilities.
 import json
 import logging
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
@@ -407,7 +408,7 @@ def evaluate_model(
         )
     elif hasattr(torch, "compile"):
         try:
-            model = torch.compile(model, mode="reduce-overhead")
+            model = cast(torch.nn.Module, torch.compile(model, mode="reduce-overhead"))
             logger.info("torch.compile enabled (mode=reduce-overhead)")
         except Exception as e:
             logger.debug(f"torch.compile failed, using eager mode: {e}")
