@@ -137,6 +137,11 @@ reference_fasta: "pipeline/resources/references/synthetic-trna.fa"  # External r
 #                                    CIGAR; needs anchor=reference, the default)
 skip_motif_indels: false
 require_query_mapping: false
+# Sequencing chemistry (rnabioco/leech#148): rna004 | dna-r10 | custom.
+# Sets signal reversal and signal-map refinement together. Unset keeps the
+# historical direct-RNA behaviour (reversed signal, bundled RNA004 level table)
+# and `data prepare` warns that it is assuming it. DNA runs MUST set dna-r10.
+# chemistry: rna004
 # Label divergence (rnabioco/leech#402) -- REQUIRED, deliberately not set here.
 # Where the label-defining sequence starts, counted from the first base of
 # `motif` (0-based). Set it in your own config / samples file:

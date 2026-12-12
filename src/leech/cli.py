@@ -276,6 +276,18 @@ data.command_order = ("prepare", "merge")
     ),
 )
 @click.option(
+    "--chemistry",
+    type=click.Choice(["rna004", "dna-r10", "custom"]),
+    default=None,
+    help=(
+        "Sequencing chemistry; sets --no-reverse-signal / --refine-signal-map / --kmer-table "
+        "together. rna004: reversed signal, refinement with the bundled RNA004 table. "
+        "dna-r10: forward signal, no refinement (refinement needs --kmer-table). "
+        "custom: your flags; refinement needs --kmer-table. Omitted: legacy direct-RNA "
+        "defaults, with a warning when they are relied on implicitly."
+    ),
+)
+@click.option(
     "--no-reverse-signal",
     is_flag=True,
     default=False,
@@ -476,6 +488,7 @@ def prepare(
     base_justify,
     feature_start,
     feature_end,
+    chemistry,
     no_reverse_signal,
     anchor,
     signal_norm,
@@ -523,14 +536,20 @@ def prepare(
             raise click.UsageError(
                 "--label-divergence-position is counted from --motif; pass --motif"
             )
-    if refine_signal_map and kmer_table is None:
-        from leech.data import get_kmer_table
+    from leech.chemistry import preset_defaults
 
-        kmer_table = get_kmer_table()
-        if not kmer_table.exists():
-            raise click.UsageError(
-                "--refine-signal-map requires --kmer-table (bundled table not found)"
-            )
+    ctx = click.get_current_context()
+    _explicit = lambda name: (  # noqa: E731
+        ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE
+    )
+    reverse_signal, refine_signal_map = preset_defaults(
+        chemistry,
+        not no_reverse_signal,
+        refine_signal_map,
+        kmer_table,
+        reverse_explicit=_explicit("no_reverse_signal"),
+        refine_explicit=_explicit("refine_signal_map"),
+    )
 
     handle_prepare(
         pod5=pod5,
@@ -556,7 +575,8 @@ def prepare(
         base_justify=base_justify,
         feature_start=feature_start,
         feature_end=feature_end,
-        reverse_signal=not no_reverse_signal,
+        reverse_signal=reverse_signal,
+        chemistry=chemistry,
         anchor=anchor,
         signal_norm=signal_norm,
         pa_mean=pa_mean,
