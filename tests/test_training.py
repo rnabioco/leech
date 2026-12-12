@@ -2083,3 +2083,126 @@ class TestConfoundNpzHandle:
         assert not still_open, (
             f"{len(still_open)} npz handle(s) left open for the whole training run"
         )
+
+
+class TestAuxiliaryHeadsCaptureRepresentation:
+    """Issue #496: adversarial / CL heads must fail loudly and reach the backbone."""
+
+    @staticmethod
+    def _trainer(model_config, loader, tmp_path, *, compile_model, **kwargs):
+        # Dynamo cannot trace nn.LSTM on CPU (InternalTorchDynamoError), so the
+        # compiled arm uses the LSTM-free TCN; the eager arm keeps ConvLSTM.
+        name = "TCNDwell" if compile_model else "ConvLSTMDwell"
+        cfg = (
+            {
+                "signal_len": model_config["signal_len"],
+                "kmer_len": model_config["kmer_len"],
+                "num_features": model_config["num_features"],
+                "hidden_channels": 16,
+                "num_layers": 2,
+                "dropout": 0.1,
+            }
+            if compile_model
+            else model_config
+        )
+        model = get_model(name, **cfg)
+        if compile_model:
+            model = torch.compile(model, backend="eager", dynamic=False)
+        return Trainer(
+            model=model,
+            model_type=name,
+            train_loader=loader,
+            device="cpu",
+            output_dir=tmp_path / "out",
+            **kwargs,
+        )
+
+    @staticmethod
+    def _batch(loader, n_classes=3):
+        batch = dict(next(iter(loader)))
+        n = batch["label"].shape[0]
+        batch["confound_label"] = torch.arange(n) % n_classes
+        batch["cl_target"] = torch.linspace(0.1, 0.9, n)
+        return batch
+
+    @staticmethod
+    def _backbone_grad_norm(trainer):
+        total = 0.0
+        for name, p in trainer.model.named_parameters():
+            if "classifier" in name or "fc" in name.split(".")[0]:
+                continue
+            if p.grad is not None:
+                total += float(p.grad.abs().sum())
+        return total
+
+    @pytest.mark.parametrize("compile_model", [False, True])
+    def test_adversarial_loss_nonzero_and_reaches_backbone(
+        self, sample_dataloader, model_config, tmp_path, compile_model
+    ):
+        trainer = self._trainer(
+            model_config,
+            sample_dataloader,
+            tmp_path,
+            compile_model=compile_model,
+            adversarial_lambda=1.0,
+            adversarial_num_classes=3,
+        )
+        batch = self._batch(sample_dataloader)
+        for _ in range(3):
+            trainer.optimizer.zero_grad()
+            _, _, _, total, adv, _ = trainer._compute_batch_loss(batch)
+            assert adv is not None
+            assert adv[0].item() > 0.0
+            # Gradient from the adversarial term alone must reach the backbone.
+            adv[0].backward()
+            assert self._backbone_grad_norm(trainer) > 0.0
+            trainer.optimizer.step()
+
+    @pytest.mark.parametrize("compile_model", [False, True])
+    def test_cl_regression_loss_nonzero_and_reaches_backbone(
+        self, sample_dataloader, model_config, tmp_path, compile_model
+    ):
+        trainer = self._trainer(
+            model_config,
+            sample_dataloader,
+            tmp_path,
+            compile_model=compile_model,
+            cl_regression=True,
+            cl_lambda=1.0,
+        )
+        batch = self._batch(sample_dataloader)
+        for _ in range(3):
+            trainer.optimizer.zero_grad()
+            trainer._compute_batch_loss(batch)
+            cl = trainer._cl_regression_loss(batch)
+            assert cl.item() > 0.0
+            cl.backward()
+            assert self._backbone_grad_norm(trainer) > 0.0
+            trainer.optimizer.step()
+
+    def test_adversarial_capture_failure_raises(self, sample_dataloader, model_config, tmp_path):
+        trainer = self._trainer(
+            model_config,
+            sample_dataloader,
+            tmp_path,
+            compile_model=False,
+            adversarial_lambda=1.0,
+            adversarial_num_classes=3,
+        )
+        batch = self._batch(sample_dataloader)
+        trainer.model_wrapper.captured_repr = None
+        with pytest.raises(RuntimeError, match="not captured"):
+            trainer._adversarial_loss(batch)
+
+    def test_cl_capture_failure_raises(self, sample_dataloader, model_config, tmp_path):
+        trainer = self._trainer(
+            model_config,
+            sample_dataloader,
+            tmp_path,
+            compile_model=False,
+            cl_regression=True,
+        )
+        batch = self._batch(sample_dataloader)
+        trainer.model_wrapper.captured_repr = None
+        with pytest.raises(RuntimeError, match="not captured"):
+            trainer._cl_regression_loss(batch)

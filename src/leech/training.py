@@ -1321,17 +1321,20 @@ class Trainer:
 
         Returns:
             Tuple of (loss, adv_preds, confound_labels) — all on device.
-            Loss is zero if no confound labels are in the batch or capture failed.
+
+        Raises:
+            RuntimeError: if the representation was not captured. A silent 0.0
+                would train with the adversarial term off and nothing raised.
         """
         assert self.adversarial_head is not None
         assert self.adversarial_criterion is not None
         repr_vec = self.model_wrapper.captured_repr
         confound_labels = batch["confound_label"].to(self.device, non_blocking=True)
         if repr_vec is None:
-            return (
-                torch.tensor(0.0, device=self.device),
-                confound_labels,
-                confound_labels,
+            raise RuntimeError(
+                "Adversarial head is active but the model's representation was "
+                "not captured during the forward pass (captured_repr is None); "
+                "refusing to train with the adversarial term silently off."
             )
         assert self._adv_forward is not None
         adv_logits = self._adv_forward(repr_vec)
@@ -1343,13 +1346,18 @@ class Trainer:
         """Compute CL regression loss from captured representation.
 
         Only valid samples (cl_target >= 0) contribute to the loss.
-        Returns zero if no valid targets exist or capture failed.
+        Returns zero if no valid targets exist in the batch; raises
+        RuntimeError if the representation was not captured.
         """
         assert self.cl_regression_head is not None
         repr_vec = self.model_wrapper.captured_repr
         cl_targets = batch["cl_target"].to(self.device, non_blocking=True)
         if repr_vec is None:
-            return torch.tensor(0.0, device=self.device)
+            raise RuntimeError(
+                "CL regression head is active but the model's representation was "
+                "not captured during the forward pass (captured_repr is None); "
+                "refusing to train with the CL term silently off."
+            )
         mask = cl_targets >= 0
         if not mask.any():
             return torch.tensor(0.0, device=self.device)
