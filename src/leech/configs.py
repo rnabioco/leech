@@ -191,6 +191,11 @@ class PrepareConfig:
     #: prepare_config.json["label_divergence"].
     label_divergence: dict | None = None
 
+    #: Measured translocation rate of the input BAM (samples/base: n, min, p5,
+    #: median, p95) and the bounds this run resolved (issue #514 S7), recorded in
+    #: prepare_config.json["samples_per_base"].
+    samples_per_base: dict | None = None
+
     #: Declared sequencing chemistry (``--chemistry``), or None when not declared (#148).
     chemistry: str | None = None
 
@@ -256,6 +261,7 @@ class PrepareConfig:
             # Where the label-defining sequence starts and whether the window
             # reaches it (leech#402); null when undeclared.
             "label_divergence": self.label_divergence,
+            "samples_per_base": self.samples_per_base,
         }
 
 

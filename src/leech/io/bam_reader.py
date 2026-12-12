@@ -462,3 +462,38 @@ def iter_read_info_batches(
             f"from {bam_path}; charging-level (cl_value) will be the -1 'missing' "
             f"sentinel for every chunk from this BAM."
         )
+
+
+def measure_samples_per_base(bam_path: Path, max_reads: int = 1000) -> dict | None:
+    """Samples/base of the first ``max_reads`` reads carrying ``ns``, from the BAM header-free tags.
+
+    ``ns`` (samples in the trimmed read) over the basecalled length is the read's
+    mean translocation rate. Returns ``{n, min, p5, median, p95}`` or ``None``
+    when no read carries both. A *measurement*, recorded with the corpus so a
+    rate bound can be checked against what the data actually did (issue #514, S7).
+    """
+    import numpy as np
+
+    rates: list[float] = []
+    try:
+        with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False) as bam:
+            for aln in bam.fetch(until_eof=True):
+                if aln.is_secondary or aln.is_supplementary:
+                    continue
+                if not aln.has_tag("ns") or not aln.query_length:
+                    continue
+                rates.append(float(aln.get_tag("ns")) / aln.query_length)
+                if len(rates) >= max_reads:
+                    break
+    except (OSError, ValueError):
+        return None  # unreadable here: unmeasured, and the real reader says why
+    if not rates:
+        return None
+    arr = np.asarray(rates)
+    return {
+        "n": len(rates),
+        "min": float(arr.min()),
+        "p5": float(np.percentile(arr, 5)),
+        "median": float(np.median(arr)),
+        "p95": float(np.percentile(arr, 95)),
+    }
