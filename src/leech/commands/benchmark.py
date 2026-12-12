@@ -115,7 +115,11 @@ def _build_loader_and_model(
     # a --model-config file happens to also carry (e.g. one saved from a
     # different corpus) -- the two commands must not silently disagree on
     # which value applies to the same pair of flags.
-    if standardize_features and dataset.feature_mean is not None:
+    if (
+        standardize_features
+        and dataset.feature_mean is not None
+        and dataset.feature_std is not None
+    ):
         model_kwargs["feature_mean"] = dataset.feature_mean.tolist()
         model_kwargs["feature_std"] = dataset.feature_std.tolist()
 

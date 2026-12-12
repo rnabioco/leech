@@ -1507,6 +1507,20 @@ class LeechDataset(Dataset):
         )
 
     @property
+    def _table(self) -> ChunkTable:
+        """``self.chunks`` as the columnar table the block-fill path requires.
+
+        Only the block fill reads whole columns; the row-wise fallback walks a
+        list of dicts and never gets here. Raising names the broken invariant
+        rather than leaving an ``AttributeError`` on a ``list`` to be decoded.
+        """
+        if not isinstance(self.chunks, ChunkTable):
+            raise TypeError(
+                f"columnar access needs a ChunkTable, but chunks is {type(self.chunks).__name__}"
+            )
+        return self.chunks
+
+    @property
     def effective_seq_encoding(self) -> str:
         """The encoding this dataset actually yields.
 
@@ -1729,7 +1743,7 @@ class LeechDataset(Dataset):
         targets — is a column, so it is read once for the corpus and sliced
         per block; only the signal and feature arrays are genuinely per block.
         """
-        table = self.chunks
+        table = self._table
         stream = self._array_stream
         assert stream is not None
 
@@ -1803,14 +1817,14 @@ class LeechDataset(Dataset):
         Long ``(N,)`` for multi-class (CrossEntropyLoss), float ``(N, 1)`` for
         binary — the stacked form of the per-chunk ``torch.tensor`` calls.
         """
-        raw = self.chunks.require_values("label_int")
+        raw = self._table.require_values("label_int")
         if self._multiclass:
             return torch.from_numpy(raw.astype(np.int64))
         return torch.from_numpy(raw.astype(np.float32)).unsqueeze(1)
 
     def _cl_target_column(self) -> torch.Tensor:
         """``cl_value / 255.0`` per chunk, with -1.0 where the value is missing."""
-        raw = self.chunks.values("cl_value")
+        raw = self._table.values("cl_value")
         n = len(self.chunks)
         if raw is None:
             return torch.full((n,), -1.0, dtype=torch.float32)
@@ -1826,7 +1840,7 @@ class LeechDataset(Dataset):
         """
         encoder = self._confound_encoder
         assert encoder is not None
-        table = self.chunks
+        table = self._table
         n = len(table)
         raw = table.values(encoder.source)
         if raw is None:
@@ -1851,7 +1865,7 @@ class LeechDataset(Dataset):
         a ``--label-noise-rate`` mapping keyed on ``"unknown"`` reaches exactly
         the chunks ``--balance-groups`` already treats as one group.
         """
-        table = self.chunks
+        table = self._table
         n = len(table)
         raw = table.values("source_group")
         if raw is None:
@@ -1871,7 +1885,7 @@ class LeechDataset(Dataset):
 
     def _focus_positions(self, stored_len: int) -> np.ndarray:
         """Focus signal position per chunk, or the centre when none is stored."""
-        column = self.chunks.values("focus_signal_pos")
+        column = self._table.values("focus_signal_pos")
         if column is None:
             return np.full(len(self.chunks), stored_len // 2, dtype=np.int64)
         return column.astype(np.int64)
@@ -1947,7 +1961,7 @@ class LeechDataset(Dataset):
         because it is never a column — only a legacy chunk-dict field, which
         goes down the row path anyway.
         """
-        table = self.chunks
+        table = self._table
         kmer_context = self.kmer_len // 2
         column = table.values("feature_start")
         if column is not None:
@@ -1968,7 +1982,7 @@ class LeechDataset(Dataset):
         already holds in a fixed-width bytes column encodes to exactly what
         the per-chunk path pads with, and no mask is needed.
         """
-        flat = _byte_matrix(self.chunks.values("sequence_with_kmer_context"))
+        flat = _byte_matrix(self._table.values("sequence_with_kmer_context"))
         if flat is None:
             return None
         width = flat.shape[1]
@@ -2431,7 +2445,7 @@ class LeechDataset(Dataset):
         Per-channel dicts only apply to 2-channel (dim=2) input; for 1-channel
         input the scalar path is used regardless.
         """
-        jitter_std = self.augmentation.get("jitter_std", 0.0)
+        jitter_std = (self.augmentation or {}).get("jitter_std", 0.0)
         if jitter_std:
             if isinstance(jitter_std, dict) and signal.dim() == 2:
                 noise = torch.zeros_like(signal)
@@ -2443,7 +2457,7 @@ class LeechDataset(Dataset):
             elif isinstance(jitter_std, (int, float)) and jitter_std > 0:
                 signal = signal + torch.randn_like(signal) * jitter_std
 
-        scale_range = self.augmentation.get("scale_range", (1.0, 1.0))
+        scale_range = (self.augmentation or {}).get("scale_range", (1.0, 1.0))
         if scale_range and scale_range != (1.0, 1.0):
             if isinstance(scale_range, dict) and signal.dim() == 2:
                 for ch_idx, ch_name in enumerate(["signal", "signal_residual"]):
@@ -2610,7 +2624,7 @@ class LeechDataset(Dataset):
         """Return number of chunks."""
         return len(self.chunks)
 
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         """
         Get a single training example.
 
@@ -2625,9 +2639,9 @@ class LeechDataset(Dataset):
         # Tensor path is the fork-safe fast path; list path is a fallback when
         # per-chunk shapes were inconsistent and torch.stack failed in __init__.
         if self._signals_tensor is not None:
-            signal_tensor = self._signals_tensor[idx]
+            signal_tensor = self._signals_tensor[index]
         else:
-            signal_tensor = self._signals[idx]
+            signal_tensor = self._signals[index]
 
         if self._effective_seq_encoding == "signal_kmer":
             # Compute one-hot kmer encoding on the fly from the compact
@@ -2635,25 +2649,25 @@ class LeechDataset(Dataset):
             # — ~77 KB per chunk. Materializing 789K of these for a 20-class
             # run is ~60 GB; we keep memory bounded by deferring.
             if self._seq_ints_tensor is not None:
-                seq_ints = self._seq_ints_tensor[idx].numpy()
-                seq_to_sig = self._seq_to_sig_tensor[idx].numpy()
+                seq_ints = self._seq_ints_tensor[index].numpy()
+                seq_to_sig = self._seq_to_sig_tensor[index].numpy()
             else:
-                seq_ints = self._seq_ints[idx]
-                seq_to_sig = self._seq_to_sig[idx]
+                seq_ints = self._seq_ints[index]
+                seq_to_sig = self._seq_to_sig[index]
             enc = encode_signal_kmer(
                 seq_ints, seq_to_sig, self.signal_len, self.signal_kmer_context
             )
             sequence_tensor = torch.from_numpy(enc)
         elif self._encoded_seqs_tensor is not None:
-            sequence_tensor = self._encoded_seqs_tensor[idx]
+            sequence_tensor = self._encoded_seqs_tensor[index]
         else:
-            sequence_tensor = self._encoded_seqs[idx]
+            sequence_tensor = self._encoded_seqs[index]
 
         if self._needs_features:
             if self._features_tensor is not None:
-                features_tensor = self._features_tensor[idx]
+                features_tensor = self._features_tensor[index]
             else:
-                features_tensor = self._features[idx]
+                features_tensor = self._features[index]
         else:
             features_tensor = torch.empty(0)
 
@@ -2692,9 +2706,9 @@ class LeechDataset(Dataset):
                 features_tensor = self._apply_feature_noise(features_tensor)
 
         if self._labels_tensor is not None:
-            label = self._labels_tensor[idx]
+            label = self._labels_tensor[index]
         else:
-            label = self._labels[idx]
+            label = self._labels[index]
 
         result: dict[str, torch.Tensor] = {
             "signal": signal_tensor,
@@ -2709,21 +2723,21 @@ class LeechDataset(Dataset):
         # Include confound label for adversarial training
         if self._has_confound:
             if self._confound_labels_tensor is not None:
-                result["confound_label"] = self._confound_labels_tensor[idx]
+                result["confound_label"] = self._confound_labels_tensor[index]
             else:
-                result["confound_label"] = self._confound_labels[idx]
+                result["confound_label"] = self._confound_labels[index]
 
         if self._cl_regression:
             if self._cl_targets_tensor is not None:
-                result["cl_target"] = self._cl_targets_tensor[idx]
+                result["cl_target"] = self._cl_targets_tensor[index]
             else:
-                result["cl_target"] = self._cl_targets[idx]
+                result["cl_target"] = self._cl_targets[index]
 
         if self._has_noise_rates:
             if self._noise_rates_tensor is not None:
-                result["noise_rate"] = self._noise_rates_tensor[idx]
+                result["noise_rate"] = self._noise_rates_tensor[index]
             else:
-                result["noise_rate"] = self._noise_rates[idx]
+                result["noise_rate"] = self._noise_rates[index]
 
         return result
 
@@ -2787,6 +2801,7 @@ class LeechDataset(Dataset):
             # per chunk — the structural reason the loader measured
             # input-bound. Row i of the output is bit-identical to calling
             # `encode_signal_kmer` on row i alone (`tests/test_signal_kmer.py`).
+            assert self._seq_ints_tensor is not None  # set by _seq_ints_from_column
             seq_ints = self._seq_ints_tensor.numpy()[rows]
             sequence = torch.from_numpy(
                 encode_signal_kmer_batch(
@@ -2914,7 +2929,7 @@ class LeechDataset(Dataset):
         # Per-channel dicts describe a 2-channel sample, which is dim 3 here.
         channelwise = signal.dim() == 3
 
-        jitter_std = self.augmentation.get("jitter_std", 0.0)
+        jitter_std = (self.augmentation or {}).get("jitter_std", 0.0)
         if jitter_std:
             if isinstance(jitter_std, dict) and channelwise:
                 noise = torch.zeros_like(signal)
@@ -2927,7 +2942,7 @@ class LeechDataset(Dataset):
             elif isinstance(jitter_std, (int, float)) and jitter_std > 0:
                 signal = signal + torch.randn_like(signal) * jitter_std
 
-        scale_range = self.augmentation.get("scale_range", (1.0, 1.0))
+        scale_range = (self.augmentation or {}).get("scale_range", (1.0, 1.0))
         if scale_range and scale_range != (1.0, 1.0):
             if isinstance(scale_range, dict) and channelwise:
                 for ch_idx, ch_name in enumerate(["signal", "signal_residual"]):
@@ -3097,5 +3112,5 @@ class SignalDataset(Dataset):
     def __len__(self) -> int:
         return len(self.X)
 
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        return {"signal": self.X[idx], "sequence": self._dummy_seq, "label": self.y[idx]}
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        return {"signal": self.X[index], "sequence": self._dummy_seq, "label": self.y[index]}
