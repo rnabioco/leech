@@ -773,6 +773,16 @@ def train_crf(corpus, output_dir, arch_config, **options):
     help="With a run-held-out split, split a class that has fewer than 2 runs at read level "
     "(run-level effects are then NOT controlled for that class) instead of refusing.",
 )
+@click.option(
+    "--split-from",
+    "split_from",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Directory of an earlier merge (train/val/test.npz). Reproduces its read-level "
+    "assignment instead of drawing a new one, so arms compare on identical read sets. Reads "
+    "absent from it are dropped (counted per input in the log) and merge_provenance.json "
+    "records the source. Not compatible with --k-fold, --comparison-spec, --split-by or --holdout-run.",
+)
 def merge(
     input_chunks,
     output_dir,
@@ -784,6 +794,7 @@ def merge(
     split_by,
     holdout_runs,
     allow_single_run_classes,
+    split_from,
 ):
     """Merge multiple chunk files and split at read level to prevent data leakage.
 
@@ -810,12 +821,21 @@ def merge(
         # Split by isodecoder (group-level split)
         leech data merge -i Ala=ala.npz -i Gly=gly.npz -o merged/ --split-by reference_names
 
+        # Reuse an earlier merge's read assignment (compare arms on the same reads)
+        leech data merge -i Ala=ala_k0.npz -i Gly=gly_k0.npz -o merged_k0/ --split-from merged/
+
         # Hold out a whole sequencing run as the test split
         leech data merge -i Cys=cys_r1.npz -i Cys=cys_r2.npz -i Ala=ala.npz -o merged/ \\
             --split-by run_id --holdout-run <acquisition_id>
     """
     if k_fold > 1 and (split_by is not None or holdout_runs):
         raise click.UsageError("--split-by / --holdout-run are not supported with --k-fold")
+    if split_from is not None and k_fold > 1:
+        raise click.UsageError("--split-from is not supported with --k-fold")
+    if split_from is not None and (comparison_spec or split_by is not None or holdout_runs):
+        raise click.UsageError(
+            "--split-from cannot be combined with --comparison-spec, --split-by or --holdout-run"
+        )
     if k_fold > 1:
         from leech.commands import handle_merge_and_split_kfold
 
@@ -838,6 +858,7 @@ def merge(
             split_by=split_by,
             holdout_runs=holdout_runs,
             allow_single_run_classes=allow_single_run_classes,
+            split_from=split_from,
         )
 
 
