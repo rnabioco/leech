@@ -103,10 +103,25 @@ jobs:
     # minutes (a fork-safety deadlock) with nothing to stop it until a human
     # noticed and cancelled the run.
     timeout-minutes: 20
+    # 3.12 is the supported floor and gates the job. Newer CPython releases run
+    # as a non-blocking canary: leech-core is one abi3-py312 wheel, so only the
+    # pure-Python side and torch need proving there. Promote an entry to a
+    # required one (drop `experimental`) once it has been green for a while.
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      # .python-version pins 3.12, which uv would otherwise prefer over the
+      # interpreter setup-python put on PATH.
+      UV_PYTHON: ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12"]
+        include:
+          - python-version: "3.12"
+            experimental: false
+          - python-version: "3.13"
+            experimental: true
+          - python-version: "3.14"
+            experimental: true
 
     steps:
       - uses: actions/checkout@v7
