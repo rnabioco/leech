@@ -14,7 +14,7 @@ from rich.progress import Progress
 
 from leech._rust_accel import python_backend_if_requested
 from leech.configs import ChunkConfig, InferenceConfig, MotifConfig, SignalConfig
-from leech.constants import TORCH_COMPILE_MIN_SAMPLES
+from leech.constants import PREDICT_COMPILE_MIN_SAMPLES
 from leech.features import encode_signal_kmer_batch, extract_move_table, sequence_to_int
 from leech.inference.helpers import (
     BatchAccumulator,
@@ -45,6 +45,78 @@ from leech.models.remora_compat import RemoraModelWrapper
 from leech.preparation.reader import build_leech_read
 
 logger = logging.getLogger("leech.inference")
+
+
+class _PadToBatch(torch.nn.Module):
+    """Run ``inner`` at one fixed batch size, so a tail batch cannot recompile.
+
+    Every mega-batch ends in a short batch, and a compiled graph is keyed on
+    shape: each new tail size is a recompile (#253 measured 45.8s -> 101.5s).
+    Inputs shorter than ``pad_to`` are zero-padded along dim 0 and the output
+    is sliced back. Rows are independent in eval mode, so padding rows cannot
+    change real rows' outputs. A repr hook's ``captured_repr`` keeps the padded
+    row count; consumers index it by real row, so the extra rows are ignored.
+    """
+
+    def __init__(self, inner: torch.nn.Module, pad_to: int):
+        super().__init__()
+        self.inner = inner
+        self.pad_to = pad_to
+
+    def forward(self, *inputs: torch.Tensor) -> torch.Tensor:
+        n = inputs[0].shape[0]
+        if n >= self.pad_to:
+            return self.inner(*inputs)
+        padded = [
+            torch.nn.functional.pad(x, (0, 0) * (x.dim() - 1) + (0, self.pad_to - n))
+            for x in inputs
+        ]
+        return self.inner(*padded)[:n]
+
+
+def _maybe_compile_for_predict(
+    model_wrapper,
+    *,
+    device: str,
+    n_total_reads: int,
+    batch_size: int,
+    no_compile: bool,
+) -> bool:
+    """torch.compile the model for ``predict`` when it is worth it. Returns whether it did.
+
+    Gated on ``PREDICT_COMPILE_MIN_SAMPLES`` (not the constant ``eval test``
+    uses), CUDA only, and skipped by ``--no-compile``. Batches are padded to
+    ``batch_size`` so tails do not recompile. With a repr capture hook (CL
+    regression) CUDA graphs cannot be used, so ``mode="default"``; otherwise
+    ``reduce-overhead``.
+    """
+    if no_compile:
+        logger.info("torch.compile disabled (--no-compile)")
+        return False
+    if n_total_reads < PREDICT_COMPILE_MIN_SAMPLES:
+        logger.info(
+            f"torch.compile auto-skipped ({n_total_reads} reads < "
+            f"{PREDICT_COMPILE_MIN_SAMPLES} predict threshold)"
+        )
+        return False
+    if not (
+        isinstance(model_wrapper, ModelInferenceWrapper)
+        and device.startswith("cuda")
+        and hasattr(torch, "compile")
+    ):
+        return False
+    has_hook = model_wrapper._repr_hook is not None
+    mode = "default" if has_hook else "reduce-overhead"
+    try:
+        # forward_batch() dispatches through forward_module, not model (#264).
+        compiled = torch.compile(model_wrapper.model, mode=mode)
+        model_wrapper.model = compiled  # ty: ignore[invalid-assignment]
+        model_wrapper.forward_module = _PadToBatch(compiled, batch_size)  # ty: ignore[invalid-assignment]
+        logger.info(f"torch.compile enabled (mode={mode}, pad_to={batch_size})")
+        return True
+    except Exception as e:
+        logger.warning(f"torch.compile failed, using eager mode: {e}")
+        return False
 
 
 def _inference_worker(
@@ -594,42 +666,13 @@ def run_inference(
     )
     mega_batch_idx = 0
 
-    # torch.compile the model for faster inference (CUDA graph + kernel fusion).
-    # Auto-skip for small runs (< TORCH_COMPILE_MIN_SAMPLES reads) where
-    # compilation overhead (~15-30s) outweighs the speedup. Also skip when
-    # repr capture hooks are active or when --no-compile is set. `eval test`
-    # (evaluation.py) reuses this same threshold and flag (#264).
-    _has_repr_hook = (
-        isinstance(model_wrapper, ModelInferenceWrapper) and model_wrapper._repr_hook is not None
+    _maybe_compile_for_predict(
+        model_wrapper,
+        device=device,
+        n_total_reads=n_total_reads,
+        batch_size=batch_size,
+        no_compile=no_compile,
     )
-    if no_compile:
-        logger.info("torch.compile disabled (--no-compile)")
-    elif n_total_reads < TORCH_COMPILE_MIN_SAMPLES:
-        logger.info(
-            f"torch.compile auto-skipped ({n_total_reads} reads < "
-            f"{TORCH_COMPILE_MIN_SAMPLES} threshold)"
-        )
-    elif (
-        isinstance(model_wrapper, ModelInferenceWrapper)
-        and device.startswith("cuda")
-        and hasattr(torch, "compile")
-        and not _has_repr_hook
-    ):
-        try:
-            # forward_batch() dispatches through forward_module, not model --
-            # ModelInferenceWrapper keeps them separate so DDP can wrap one
-            # without the other (training.py's _wrap_ddp sets forward_module
-            # the same way). Compiling model alone left the compiled graph
-            # unreferenced: every real forward pass stayed eager despite the
-            # "torch.compile enabled" log line below (#264).
-            compiled_model = torch.compile(model_wrapper.model, mode="reduce-overhead")
-            model_wrapper.model = compiled_model  # ty: ignore[invalid-assignment]
-            model_wrapper.forward_module = compiled_model  # ty: ignore[invalid-assignment]
-            logger.info("torch.compile enabled (mode=reduce-overhead)")
-        except Exception as e:
-            logger.warning(f"torch.compile failed, using eager mode: {e}")
-    elif _has_repr_hook:
-        logger.info("torch.compile skipped (repr capture hooks incompatible with CUDA graphs)")
 
     # `--backend` is settled before `--workers` is looked at (issue #263): the
     # mp.Pool below is the *Python* extraction path, so it may only run when

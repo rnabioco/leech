@@ -107,6 +107,12 @@ DEFAULT_SEED = None  # Generate random seed by default to avoid "seed=42" cargo-
 # (~15-30s) outweighs the speedup, so both auto-skip. Never used on CPU.
 TORCH_COMPILE_MIN_SAMPLES = 5000
 
+# `predict` has its own, much higher gate (#495): its forward pass is a small
+# part of wall time (extraction dominates), so compile only repays itself on
+# very large runs. PR #253 measured with 2,000,000. `eval test` keeps the
+# lower constant above because its loop is input-bound on the GPU forward.
+PREDICT_COMPILE_MIN_SAMPLES = 2_000_000
+
 
 def generate_random_seed() -> int:
     """
