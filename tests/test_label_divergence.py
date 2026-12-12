@@ -634,3 +634,12 @@ def test_leakage_is_attached_on_the_multiclass_path_too():
     metrics = {}
     evaluation._attach_leakage(metrics, {"label_divergence": None})
     assert metrics == {}
+
+
+def test_leakage_summary_reports_a_statusless_block_as_undeclared():
+    from leech.leakage import leakage_summary
+
+    summary = leakage_summary({"position": 20, "focus_offset": 18})
+    assert summary["status"] == "undeclared"
+    assert leakage_summary({"status": "clear", "position": 20})["status"] == "clear"
+    assert leakage_summary(None) is None

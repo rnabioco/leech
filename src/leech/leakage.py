@@ -311,11 +311,15 @@ def evaluate(
 
 
 def leakage_summary(block: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """``{status, position, focus_offset}`` for ``metrics["leakage"]``, or None."""
+    """``{status, position, focus_offset}`` for ``metrics["leakage"]``, or None.
+
+    A block that carries no ``status`` is reported ``undeclared``, never
+    ``clear``: ``clear`` is a claim that the guard ran and passed.
+    """
     if not block:
         return None
     return {
-        "status": block.get("status", STATUS_CLEAR),
+        "status": block.get("status") or STATUS_UNDECLARED,
         "position": block.get("position"),
         "focus_offset": block.get("focus_offset"),
     }
@@ -374,9 +378,19 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Evaluate the guard over what the pipeline's prepare rules will forward.
 
     Covers ``chunk_context`` (or the default) and, with ``use_grid_search``, the
-    widest right context the search can select. Raises ``ValueError`` before
-    any job exists. Returns the sidecar blocks that were evaluated (empty when
-    the declaration is null).
+    widest right context the search can select. With ``use_channel_ablation``
+    the shared ablation corpus is prepared with a hardcoded ``--feature-channels
+    all`` that ignores the ``feature_channels`` key, so that corpus is checked
+    separately with ``all``. Raises ``ValueError`` before any job exists.
+    Returns the sidecar blocks that were evaluated (empty when the declaration
+    is null).
+
+    The pipeline's prepare rules never forward ``--base-justify``,
+    ``--feature-start``/``--feature-end``, ``--kmer-context`` or
+    ``--mask-seq-side``, so the library defaults assumed here are exactly what
+    the jobs run with; if a rule starts forwarding one, thread it through here
+    too. The k-mer lookahead is the bundled table's, which every prepare job
+    uses because the pipeline passes no ``--kmer-table``.
     """
     position = pipeline_position(config)
     if position is None:
@@ -389,16 +403,19 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
         channels = [c.strip() for c in channels.split(",") if c.strip()]
     lookahead = bundled_lookahead()
 
-    contexts: list[tuple[str, tuple[int, int]]] = []
+    contexts: list[tuple[str, tuple[int, int], Any]] = []
     chunk_context = config.get("chunk_context") or DEFAULT_SIGNAL_CONTEXT
-    contexts.append(("chunk_context", (int(chunk_context[0]), int(chunk_context[1]))))
+    base_ctx = (int(chunk_context[0]), int(chunk_context[1]))
+    contexts.append(("chunk_context", base_ctx, channels))
+    if config.get("use_channel_ablation", False):
+        contexts.append(("channel ablation corpus (--feature-channels all)", base_ctx, ["all"]))
     if config.get("use_grid_search", False):
         rights = grid_right_contexts(config)
         if rights:
-            contexts.append(("grid_search right context", (int(chunk_context[0]), max(rights))))
+            contexts.append(("grid_search right context", (base_ctx[0], max(rights)), channels))
 
     blocks = []
-    for name, ctx in contexts:
+    for name, ctx, chans in contexts:
         blocks.append(
             evaluate(
                 position,
@@ -406,7 +423,7 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
                 motif_offset=motif_offset,
                 allow_override=override,
                 lookahead=lookahead,
-                feature_channels=channels,
+                feature_channels=chans,
                 signal_context=ctx,
                 error_prefix=f"[{name} = {list(ctx)}] ",
             )

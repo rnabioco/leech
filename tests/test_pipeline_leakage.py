@@ -165,3 +165,40 @@ def _flat(module, status):
     data = {"leakage": leakage} if leakage else {}
     flat = module.flatten_leakage(data)
     return {k: flat[k] for k in ("leakage_status", "leakage_focus_offset")}
+
+
+def test_channel_ablation_corpus_is_checked_with_all_channels():
+    """The ablation corpus is prepared with a hardcoded `--feature-channels all`.
+
+    A narrow `feature_channels` has no k-mer residual channels and so no
+    look-ahead reach; `all` does. The window that passes for the former must be
+    refused at DAG build when the ablation will prepare the latter.
+    """
+    from leech.leakage import bundled_lookahead, compute_reach
+
+    narrow = compute_reach(
+        feature_channels=["dwell"], lookahead=bundled_lookahead(), signal_context=(20, 20)
+    )
+    wide = compute_reach(
+        feature_channels=["all"], lookahead=bundled_lookahead(), signal_context=(20, 20)
+    )
+    assert wide["kmer_features"] > max(narrow.values())
+    d = wide["kmer_features"]  # reached by `all`, not by the narrow list
+    config = {
+        "chunk_context": [20, 20],
+        "feature_channels": ["dwell"],
+        "label_divergence_position": d + 2,  # motif_offset 2
+    }
+    assert _helpers(_declared(**config))[1]()  # no ablation: passes
+    _, check = _helpers(_declared(use_channel_ablation=True, **config))
+    with pytest.raises(WorkflowError, match="channel ablation"):
+        check()
+
+
+def test_feature_channels_all_string_is_expanded_by_preflight():
+    from leech.leakage import preflight
+
+    blocks = preflight(
+        _declared(feature_channels="all", chunk_context=[20, 20], label_divergence_position=40)
+    )
+    assert blocks and "kmer_features" in blocks[0]["reach"]
