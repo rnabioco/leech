@@ -102,6 +102,7 @@ def handle_prepare(
     refine_signal_map: bool = True,
     kmer_table: Path | None = None,
     scale_iters: int = 2,
+    kmer_center_idx: int | None = None,
     signal_context: tuple[int, int] | None = None,
     signal_context_bases: tuple[int, int] | None = None,
     signal_len: int | None = None,
@@ -266,7 +267,8 @@ def handle_prepare(
             from leech.data import get_kmer_table
 
             lookahead = leakage.refiner_lookahead(
-                leakage.table_kmer_len(kmer_table if kmer_table is not None else get_kmer_table())
+                leakage.table_kmer_len(kmer_table if kmer_table is not None else get_kmer_table()),
+                kmer_center_idx,
             )
         label_divergence_block = leakage.evaluate(
             label_divergence_position,
@@ -306,7 +308,9 @@ def handle_prepare(
             from leech.data import get_kmer_table
 
             kmer_table = get_kmer_table()
-        signal_refiner = SigMapRefiner.from_table(kmer_table, scale_iters=scale_iters)
+        signal_refiner = SigMapRefiner.from_table(
+            kmer_table, scale_iters=scale_iters, center_idx=kmer_center_idx
+        )
         logger.info(
             f"Signal map refinement enabled with kmer table: {kmer_table} "
             f"(scale_iters={scale_iters}, half_bandwidth={signal_refiner.half_bandwidth}, "

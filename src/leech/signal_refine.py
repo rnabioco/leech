@@ -126,6 +126,42 @@ def load_kmer_table(table_path: Path) -> tuple[dict[str, float], int]:
     return kmer_to_level, kmer_len
 
 
+def resolve_center_idx(kmer_len: int, center_idx: int | None = None) -> int:
+    """The k-mer position a level is attributed to, as a non-negative index.
+
+    ``None`` (the default everywhere) is the midpoint, ``kmer_len // 2`` -- what
+    rna004 has always used and what it keeps until the dominant-base work lands
+    (issue #514, D4). A negative value is the *legacy sidecar* sentinel
+    (``-1``, "unset"): it resolves to the same midpoint so old corpora and
+    checkpoints read back unchanged, but new code never writes it, and the
+    value handed to either backend is always the resolved one so Python and
+    Rust cannot disagree about what "default" means. Out of range raises.
+    """
+    if center_idx is None or center_idx < 0:
+        return kmer_len // 2
+    if center_idx >= kmer_len:
+        raise ValueError(
+            f"kmer center index {center_idx} is outside a {kmer_len}-mer (valid: 0..{kmer_len - 1})"
+        )
+    return int(center_idx)
+
+
+def validate_full_table(kmer_to_level: dict[str, float], kmer_len: int) -> None:
+    """Refuse a level table that does not cover every k-mer of its own length.
+
+    The refiner and ``extract_levels`` index the table by every window of a
+    read; a partial table gives the missing ones a silent default level, and
+    the registration drops for exactly the reads the table does not cover.
+    """
+    expected = 4**kmer_len
+    if kmer_len <= 0 or len(kmer_to_level) != expected:
+        raise ValueError(
+            f"k-mer level table has {len(kmer_to_level)} entries of length {kmer_len}; "
+            f"a full table has {expected} (4**{kmer_len}). Refinement needs a level for "
+            "every k-mer."
+        )
+
+
 # ============================================================================
 # Level extraction
 # ============================================================================
@@ -205,11 +241,10 @@ class SigMapRefiner:
     kmer_len: int
     half_bandwidth: int = DEFAULT_HALF_BANDWIDTH
     scale_iters: int = 2
-    center_idx: int = -1
+    center_idx: int | None = None
 
     def __post_init__(self):
-        if self.center_idx < 0:
-            self.center_idx = self.kmer_len // 2
+        self.center_idx = resolve_center_idx(self.kmer_len, self.center_idx)
 
     @classmethod
     def from_table(
@@ -217,16 +252,21 @@ class SigMapRefiner:
         table_path: Path,
         half_bandwidth: int = DEFAULT_HALF_BANDWIDTH,
         scale_iters: int = 2,
-        center_idx: int = -1,
+        center_idx: int | None = None,
     ) -> "SigMapRefiner":
-        """Create refiner from a kmer level table file."""
+        """Create refiner from a kmer level table file.
+
+        ``center_idx=None`` is the midpoint; a table that is not a full table
+        raises (:func:`validate_full_table`).
+        """
         kmer_to_level, kmer_len = load_kmer_table(table_path)
+        validate_full_table(kmer_to_level, kmer_len)
         return cls(
             kmer_to_level=kmer_to_level,
             kmer_len=kmer_len,
             half_bandwidth=half_bandwidth,
             scale_iters=scale_iters,
-            center_idx=center_idx if center_idx >= 0 else kmer_len // 2,
+            center_idx=resolve_center_idx(kmer_len, center_idx),
         )
 
     def refine(

@@ -245,6 +245,12 @@ data.command_order = ("prepare", "merge")
     help="Path to kmer level table for signal map refinement (e.g., rna004_9mer_levels.txt)",
 )
 @click.option(
+    "--kmer-center-idx",
+    type=int,
+    default=None,
+    help="Position within the level table's k-mer that its level is attributed to (0-based). Default: the midpoint (k // 2; 4 for a 9-mer), which is what the RNA004 table uses. A table whose levels sit elsewhere needs it explicit (the DNA test fixture's dominant base is 6). Recorded in prepare_config.json.",
+)
+@click.option(
     "--scale-iters",
     type=int,
     default=2,
@@ -414,6 +420,7 @@ def prepare(
     refine_signal_map,
     kmer_table,
     scale_iters,
+    kmer_center_idx,
     signal_context,
     signal_context_bases,
     signal_len,
@@ -501,6 +508,7 @@ def prepare(
         refine_signal_map=refine_signal_map,
         kmer_table=kmer_table,
         scale_iters=scale_iters,
+        kmer_center_idx=kmer_center_idx,
         signal_context=signal_context,
         signal_context_bases=signal_context_bases,
         signal_len=signal_len,
