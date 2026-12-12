@@ -28,6 +28,26 @@ logger = logging.getLogger(__name__)
 
 CHEMISTRIES = ("rna004", "dna-r10", "custom")
 
+#: Translocation-rate bounds in samples/base, ``(floor, ceiling)``, per chemistry
+#: (issue #514, D8). ``floor`` is the fastest read the label-divergence guard
+#: assumes for a sample-defined window; ``ceiling`` sizes the default
+#: ``--signal-len`` of a base-defined window. RNA004 direct RNA runs ~24-36.
+#: DNA is **deliberately absent**: R10.4.1 runs 4-5 kHz at ~400 bases/s, about
+#: 10-12 samples/base, so RNA's floor would clear a window that does in fact
+#: reach the divergence. Absent means unmeasured, and anything that needs a
+#: bound then requires an explicit ``--min-samples-per-base`` /
+#: ``--max-samples-per-base`` rather than inheriting RNA's.
+SAMPLES_PER_BASE_BOUNDS: dict[str | None, tuple[float, int]] = {
+    None: (24.0, 36),  # no --chemistry: the historical direct-RNA defaults
+    "rna004": (24.0, 36),
+}
+
+
+def samples_per_base_bounds(chemistry: str | None) -> tuple[float, int] | None:
+    """``(floor, ceiling)`` for a chemistry, or ``None`` when none is measured."""
+    return SAMPLES_PER_BASE_BOUNDS.get(chemistry)
+
+
 # (reverse_signal, refine_signal_map) a preset implies; None = caller's choice.
 PRESETS: dict[str, tuple[bool | None, bool | None]] = {
     "rna004": (True, True),

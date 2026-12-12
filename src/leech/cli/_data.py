@@ -356,6 +356,18 @@ data.command_order = ("prepare", "merge")
     ),
 )
 @click.option(
+    "--min-samples-per-base",
+    type=click.FloatRange(min=0, min_open=True),
+    default=None,
+    help="Fastest translocation rate (samples/base) a sample-defined window must tolerate; the label-divergence guard bounds the window's reach with it. Default: 24 for RNA004 (and no --chemistry); none for dna-r10/custom, where it is required with --label-divergence-position unless --signal-context-bases is used. The input BAM's measured rate is checked against it.",
+)
+@click.option(
+    "--max-samples-per-base",
+    type=click.FloatRange(min=0, min_open=True),
+    default=None,
+    help="Slowest translocation rate (samples/base), used to size the default --signal-len of --signal-context-bases. Default: 36 for RNA004 (and no --chemistry); none for dna-r10/custom, where --signal-len is then required.",
+)
+@click.option(
     "--label-divergence-position",
     type=click.IntRange(min=0),
     default=None,
@@ -406,6 +418,8 @@ def prepare(
     feature_start,
     feature_end,
     chemistry,
+    min_samples_per_base,
+    max_samples_per_base,
     no_reverse_signal,
     anchor,
     signal_norm,
@@ -494,6 +508,8 @@ def prepare(
         feature_end=feature_end,
         reverse_signal=reverse_signal,
         chemistry=chemistry,
+        min_samples_per_base=min_samples_per_base,
+        max_samples_per_base=max_samples_per_base,
         anchor=anchor,
         signal_norm=signal_norm,
         pa_mean=pa_mean,

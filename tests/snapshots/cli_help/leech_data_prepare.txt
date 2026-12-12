@@ -337,6 +337,32 @@
 │                                                                    Reads the table does not      │
 │                                                                    carry are unscored; coverage  │
 │                                                                    is logged. (FILE)             │
+│         --min-samples-per-base        FLOAT RANGE [x>0]            Fastest translocation rate    │
+│                                                                    (samples/base) a              │
+│                                                                    sample-defined window must    │
+│                                                                    tolerate; the                 │
+│                                                                    label-divergence guard        │
+│                                                                    bounds the window's reach     │
+│                                                                    with it. Default: 24 for      │
+│                                                                    RNA004 (and no --chemistry);  │
+│                                                                    none for dna-r10/custom,      │
+│                                                                    where it is required with     │
+│                                                                    --label-divergence-position   │
+│                                                                    unless                        │
+│                                                                    --signal-context-bases is     │
+│                                                                    used. The input BAM's         │
+│                                                                    measured rate is checked      │
+│                                                                    against it. (FLOAT RANGE      │
+│                                                                    x>0)                          │
+│         --max-samples-per-base        FLOAT RANGE [x>0]            Slowest translocation rate    │
+│                                                                    (samples/base), used to size  │
+│                                                                    the default --signal-len of   │
+│                                                                    --signal-context-bases.       │
+│                                                                    Default: 36 for RNA004 (and   │
+│                                                                    no --chemistry); none for     │
+│                                                                    dna-r10/custom, where         │
+│                                                                    --signal-len is then          │
+│                                                                    required. (FLOAT RANGE x>0)   │
 │         --label-divergence-position   INTEGER RANGE [x>=0]         0-based position, counted     │
 │                                                                    from the first base of        │
 │                                                                    --motif, where the            │

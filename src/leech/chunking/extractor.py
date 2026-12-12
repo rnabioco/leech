@@ -8,6 +8,7 @@ with support for motif-based filtering.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -100,7 +101,9 @@ def resolve_signal_context_bases(
     return int(seq_to_sig_map[lo_base]), int(seq_to_sig_map[hi_base + 1])
 
 
-def default_signal_len_for_bases_context(left_bases: int, right_bases: int) -> int:
+def default_signal_len_for_bases_context(
+    left_bases: int, right_bases: int, max_samples_per_base: float = DEFAULT_MAX_SAMPLES_PER_BASE
+) -> int:
     """Default ``signal_len`` for ``--signal-context-bases L,R``.
 
     Used when the caller does not pass ``--signal-len`` explicitly. The
@@ -111,7 +114,7 @@ def default_signal_len_for_bases_context(left_bases: int, right_bases: int) -> i
     zero-padded (the conservative default this issue's acceptance criteria
     calls for) rather than centre-cropped.
     """
-    return (left_bases + right_bases + 1) * DEFAULT_MAX_SAMPLES_PER_BASE
+    return math.ceil((left_bases + right_bases + 1) * max_samples_per_base)
 
 
 def _assert_constant_column(column: np.ndarray, name: str) -> None:

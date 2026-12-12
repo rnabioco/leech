@@ -95,6 +95,8 @@ def handle_prepare(
     feature_end: int | None = None,
     reverse_signal: bool = True,
     chemistry: str | None = None,
+    min_samples_per_base: float | None = None,
+    max_samples_per_base: float | None = None,
     anchor: str = "reference",
     signal_norm: str = "median_mad",
     pa_mean: float | None = None,
@@ -220,6 +222,34 @@ def handle_prepare(
 
     kmer_table = enforce_chemistry(chemistry, reverse_signal, refine_signal_map, kmer_table)
 
+    # Translocation-rate bounds (issue #514 S7): per chemistry, never inherited
+    # across them. DNA has none measured, so a path that needs one is explicit.
+    from leech.chemistry import samples_per_base_bounds
+
+    chem_bounds = samples_per_base_bounds(chemistry)
+    rate_floor = (
+        min_samples_per_base
+        if min_samples_per_base is not None
+        else (chem_bounds[0] if chem_bounds else None)
+    )
+    rate_ceiling = (
+        max_samples_per_base
+        if max_samples_per_base is not None
+        else (chem_bounds[1] if chem_bounds else None)
+    )
+    if (
+        label_divergence_position is not None
+        and signal_context_bases is None
+        and rate_floor is None
+    ):
+        raise ValueError(
+            f"--label-divergence-position with a sample-defined window needs a translocation "
+            f"rate floor, and none is measured for chemistry {chemistry!r} (the RNA004 floor "
+            "of 24 samples/base would clear a DNA window that reaches the divergence at "
+            "~11 samples/base). Pass --min-samples-per-base, or use --signal-context-bases, "
+            "which is exact."
+        )
+
     resolved_signal_len: int | None = None
     if signal_context_bases is not None:
         left_bases, right_bases = signal_context_bases
@@ -238,10 +268,16 @@ def handle_prepare(
             raise ValueError(
                 f"signal_context_bases (L, R) must both be >= 0, got {signal_context_bases}"
             )
+        if signal_len is None and rate_ceiling is None:
+            raise ValueError(
+                f"--signal-context-bases needs --signal-len for chemistry {chemistry!r}: the "
+                "default sizes the window at a slow-read rate, and none is measured for this "
+                "chemistry. Pass --signal-len (or --max-samples-per-base)."
+            )
         resolved_signal_len = (
             signal_len
             if signal_len is not None
-            else default_signal_len_for_bases_context(left_bases, right_bases)
+            else default_signal_len_for_bases_context(left_bases, right_bases, rate_ceiling)
         )
         logger.info(
             f"Base-defined signal window: [-{left_bases}, +{right_bases}] bases "
@@ -279,6 +315,7 @@ def handle_prepare(
             base_justify=base_justify,
             signal_context=tuple(signal_context) if signal_context else DEFAULT_SIGNAL_CONTEXT,
             signal_context_bases=signal_context_bases,
+            **({"rate_floor": rate_floor} if rate_floor is not None else {}),
             lookahead=lookahead,
             feature_channels=resolved_feature_channels,
             mask_seq_side=mask_seq_side,
@@ -292,6 +329,39 @@ def handle_prepare(
         raise ValueError(
             "--allow-window-past-divergence has no effect without --label-divergence-position"
         )
+
+    # Measure what the data actually did and refuse a floor it contradicts.
+    from leech.io.bam_reader import measure_samples_per_base
+
+    measured_rate = measure_samples_per_base(bam)
+    samples_per_base_block = {
+        "measured": measured_rate,
+        "floor": rate_floor,
+        "ceiling": rate_ceiling,
+    }
+    if measured_rate is None:
+        logger.info("Samples/base not measured: no read carries an `ns` tag.")
+    else:
+        logger.info(
+            "Samples/base over the first %d reads: median %.1f, p5 %.1f, p95 %.1f",
+            measured_rate["n"],
+            measured_rate["median"],
+            measured_rate["p5"],
+            measured_rate["p95"],
+        )
+        if (
+            label_divergence_position is not None
+            and signal_context_bases is None
+            and rate_floor is not None
+            and measured_rate["p5"] < rate_floor
+        ):
+            raise ValueError(
+                f"The label-divergence guard assumed no read faster than {rate_floor:g} "
+                f"samples/base for a sample-defined window, but this data runs at a median "
+                f"{measured_rate['median']:.1f} (5th percentile {measured_rate['p5']:.1f}): "
+                "the window reaches further than the guard cleared. Use --signal-context-bases "
+                "(exact), or pass a --min-samples-per-base the data respects."
+            )
 
     logger.info(f"Preparing data from {pod5} and {bam}")
     logger.info(f"Motif reference mode: {motif_reference}")
@@ -404,6 +474,7 @@ def handle_prepare(
         ),
         reference_fasta=reference_fasta,
         label_divergence=label_divergence_block,
+        samples_per_base=samples_per_base_block,
         chemistry=chemistry,
     )
 
