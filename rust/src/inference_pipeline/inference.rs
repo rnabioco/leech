@@ -894,7 +894,7 @@ mod tests {
         let n_bases = processed.n_bases();
         let base_idx: i64 = 2;
         let bi = base_idx as usize;
-        let rows = read_rows_with_rel(&processed, cfg);
+        let rows = chunk::read_rows(&processed, &cfg.spec);
 
         // Verbatim copy of process_one_read's per-chunk spec construction.
         let (sample_start, sample_end) =
