@@ -144,6 +144,7 @@ def handle_merge_and_split(
     split_by: str | None = None,
     holdout_runs: tuple[str, ...] = (),
     allow_single_run_classes: bool = False,
+    split_from: Path | None = None,
 ) -> dict[str, Any]:
     """
     Handle the merge-and-split command logic.
@@ -160,6 +161,8 @@ def handle_merge_and_split(
         holdout_runs: Run ids to hold out as the test split (implies ``run_id``).
         allow_single_run_classes: Let a class with fewer than two runs fall back
             to a read-level split instead of refusing the run-held-out split.
+        split_from: Directory of an earlier merge whose train/val/test read
+            assignment is reproduced (reads absent from it are dropped).
 
     Returns:
         Dictionary with merge and split statistics
@@ -169,6 +172,11 @@ def handle_merge_and_split(
 
     if comparison_spec and is_run_split(split_by, holdout_runs):
         raise ValueError("--comparison-spec does not support run-held-out splitting yet")
+
+    if split_from is not None and (comparison_spec or split_by is not None or holdout_runs):
+        raise ValueError(
+            "--split-from cannot be combined with --comparison-spec, --split-by or --holdout-run"
+        )
 
     # Batch processing mode with comparison spec
     if comparison_spec:
@@ -221,6 +229,7 @@ def handle_merge_and_split(
             split_by=split_by,
             holdout_runs=holdout_runs or None,
             allow_single_run_classes=allow_single_run_classes,
+            split_from=split_from,
         )
         _display_single_comparison_results(result)
         console.print("[bold green]Multi-class merge and split complete![/bold green]")
@@ -246,6 +255,7 @@ def handle_merge_and_split(
         split_by=split_by,
         holdout_runs=holdout_runs or None,
         allow_single_run_classes=allow_single_run_classes,
+        split_from=split_from,
     )
 
     # Type narrowing: result is always a dict when output_dir is provided

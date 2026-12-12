@@ -12,6 +12,7 @@ one row per chunk, the rows line up, no read appears in two splits, and the
 variable-length base-to-signal map of each chunk comes out the way it went in.
 """
 
+import json
 import tracemalloc
 
 import numpy as np
@@ -833,3 +834,120 @@ class TestMergeSplitCLIProvenance:
         # from -i Thr=...; they must land in different classes.
         assert prefix_to_label_ints["ser"] == {0}
         assert prefix_to_label_ints["thr"] == {1}
+
+
+def _split_read_sets(out) -> dict[str, set[str]]:
+    sets = {}
+    for sname in ("train", "val", "test"):
+        path = out / f"{sname}.npz"
+        sets[sname] = (
+            {str(r) for r in np.load(path, allow_pickle=True)["read_ids"]}
+            if path.exists()
+            else set()
+        )
+    return sets
+
+
+class TestSplitFrom:
+    """``--split-from DIR`` reproduces an earlier merge's read assignment (#411)."""
+
+    def test_split_from_reproduces_assignment(self, two_inputs, tmp_path):
+        from leech.commands.merge_split import handle_merge_and_split
+
+        ala, gly = two_inputs
+        ref = tmp_path / "ref"
+        handle_merge_and_split(
+            input_chunks=(f"Ala={ala}", f"Gly={gly}"), output_dir=ref, seed=1, train_split=0.5
+        )
+        # A second arm: same reads, different signal, merged under a different
+        # seed -- only --split-from can make the assignment come out equal.
+        ala2 = write_corpus(tmp_path, "arm2/Ala", n_reads=12, prefix="ala", label="Ala", seed=11)
+        gly2 = write_corpus(tmp_path, "arm2/Gly", n_reads=12, prefix="gly", label="Gly", seed=12)
+        out = tmp_path / "arm2_out"
+        handle_merge_and_split(
+            input_chunks=(f"Ala={ala2}", f"Gly={gly2}"),
+            output_dir=out,
+            seed=999,
+            train_split=0.5,
+            split_from=ref,
+        )
+        assert _split_read_sets(out) == _split_read_sets(ref)
+        for sname in ("train", "val", "test"):
+            if (out / f"{sname}.npz").exists():
+                assert_is_a_corpus(out / f"{sname}.npz")
+
+        prov = json.loads((out / "merge_provenance.json").read_text())
+        assert prov["split_from"] == str(ref)
+        assert (
+            prov["n_chunks"]["train"] + prov["n_chunks"]["val"] + prov["n_chunks"]["test"]
+            == 24 * CHUNKS_PER_READ
+        )
+        assert [i["n_dropped"] for i in prov["inputs"]] == [0, 0]
+
+    def test_split_from_drops_unlisted_reads_and_reports(self, two_inputs, tmp_path, caplog):
+        ala, gly = two_inputs
+        ref = tmp_path / "ref"
+        merge_and_split_chunks(list(two_inputs), output_dir=ref, seed=3)
+        # Arm with 4 extra reads the reference never saw.
+        big = write_corpus(tmp_path, "arm2/Ala", n_reads=16, prefix="ala", label="Ala", seed=1)
+        out = tmp_path / "out"
+        with caplog.at_level("INFO", logger="leech.splitting.splitter"):
+            result = merge_and_split_chunks([big, gly], output_dir=out, seed=7, split_from=ref)
+
+        listed = set().union(*_split_read_sets(ref).values())
+        got = set().union(*_split_read_sets(out).values())
+        assert got == listed
+        assert result["n_total"] == 24 * CHUNKS_PER_READ
+        assert any("dropping 4" in r.getMessage() for r in caplog.records)
+        prov = json.loads((out / "merge_provenance.json").read_text())
+        assert [i["n_dropped"] for i in prov["inputs"]] == [4, 0]
+        assert prov["inputs"][0]["n_reads"] == 16
+
+    def test_split_from_multiclass(self, tmp_path):
+        paths = [
+            write_corpus(tmp_path, n, n_reads=12, prefix=n.lower(), label=n, seed=i)
+            for i, n in enumerate(["Ala", "Gly", "Ser"])
+        ]
+        ref = tmp_path / "ref"
+        merge_and_split_multiclass(paths, ["Ala", "Gly", "Ser"], ref, seed=5)
+        out = tmp_path / "out"
+        merge_and_split_multiclass(paths, ["Ala", "Gly", "Ser"], out, seed=6, split_from=ref)
+        assert _split_read_sets(out) == _split_read_sets(ref)
+        assert (out / "merge_provenance.json").exists()
+
+    def test_split_from_with_no_overlap_raises(self, two_inputs, tmp_path):
+        ref = tmp_path / "ref"
+        merge_and_split_chunks(list(two_inputs), output_dir=ref, seed=3)
+        other = write_corpus(tmp_path, "Other", n_reads=5, prefix="zzz", label="Other")
+        with pytest.raises(ValueError, match="none of the input reads"):
+            merge_and_split_chunks([other], output_dir=tmp_path / "out", seed=1, split_from=ref)
+
+    def test_split_from_rejects_kfold(self, two_inputs, tmp_path):
+        from click.testing import CliRunner
+
+        from leech.cli import cli
+
+        ala, gly = two_inputs
+        ref = tmp_path / "ref"
+        merge_and_split_chunks(list(two_inputs), output_dir=ref, seed=3)
+        result = CliRunner().invoke(
+            cli,
+            [
+                "data", "merge", "-i", f"Ala={ala}", "-i", f"Gly={gly}",
+                "-o", str(tmp_path / "out"), "--k-fold", "3", "--split-from", str(ref),
+            ],
+        )  # fmt: skip
+        assert result.exit_code != 0
+        assert "--split-from is not supported with --k-fold" in result.output
+        assert not (tmp_path / "out").exists()
+
+    def test_split_from_rejects_run_split(self, two_inputs, tmp_path):
+        ref = tmp_path / "ref"
+        merge_and_split_chunks(list(two_inputs), output_dir=ref, seed=3)
+        with pytest.raises(ValueError, match="split_from cannot be combined"):
+            merge_and_split_chunks(
+                list(two_inputs),
+                output_dir=tmp_path / "out",
+                split_from=ref,
+                split_by="run_id",
+            )

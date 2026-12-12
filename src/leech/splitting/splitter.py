@@ -982,6 +982,82 @@ def _multiclass_label_overrides(
     }
 
 
+def _split_from_plan(
+    input_paths: list[Path], split_from: Path
+) -> tuple[dict[str, set[str]], dict[str, Any]]:
+    """Read-level split assignment copied from an existing merge output (#411).
+
+    ``split_from`` is a directory holding ``train.npz`` / ``val.npz`` /
+    ``test.npz`` from an earlier ``leech data merge``; each file's ``read_ids``
+    column becomes that split's read set. Reads of the inputs that none of the
+    three lists are dropped by the merge (``_split_codes`` gives them -1); the
+    count per input is logged and returned so it is never silent.
+
+    Returns:
+        ``(split_read_ids, info)``; ``info`` is the body of
+        ``merge_provenance.json`` minus the output chunk counts.
+
+    Raises:
+        ValueError: ``split_from`` has none of the split files, a read is in
+            two of its splits, or no input read is listed at all.
+    """
+    split_from = Path(split_from)
+    split_read_ids: dict[str, set[str]] = {}
+    for sname in _SPLITS:
+        path = split_from / f"{sname}.npz"
+        if not path.exists():
+            split_read_ids[sname] = set()
+            continue
+        with np.load(path, allow_pickle=True) as data:
+            split_read_ids[sname] = {str(r) for r in data["read_ids"]}
+    if not any(split_read_ids.values()):
+        raise ValueError(f"--split-from {split_from}: no reads found in train/val/test.npz")
+    seen: set[str] = set()
+    for sname in _SPLITS:
+        overlap = seen & split_read_ids[sname]
+        if overlap:
+            raise ValueError(
+                f"--split-from {split_from}: {len(overlap)} read(s) appear in more than one "
+                f"split (e.g. {sorted(overlap)[0]!r}); refusing to reproduce a leaky split"
+            )
+        seen |= split_read_ids[sname]
+
+    inputs: list[dict[str, Any]] = []
+    for path in input_paths:
+        with np.load(path, allow_pickle=True) as data:
+            reads = {str(r) for r in data["read_ids"]}
+        n_dropped = len(reads - seen)
+        logger.info(
+            f"  --split-from: {path}: {len(reads) - n_dropped} of {len(reads)} reads "
+            f"listed in {split_from}; dropping {n_dropped}"
+        )
+        inputs.append(
+            {
+                "path": str(path),
+                "n_reads": len(reads),
+                "n_kept": len(reads) - n_dropped,
+                "n_dropped": n_dropped,
+            }
+        )
+    if not any(i["n_kept"] for i in inputs):
+        raise ValueError(
+            f"--split-from {split_from}: none of the input reads are listed in it "
+            "(wrong directory, or arms prepared from different read sets?)"
+        )
+    info = {
+        "split_from": str(split_from),
+        "split_from_reads": {s: len(ids) for s, ids in split_read_ids.items()},
+        "inputs": inputs,
+    }
+    return split_read_ids, info
+
+
+def _write_merge_provenance(output_dir: Path, info: dict[str, Any], counts: dict[str, int]) -> None:
+    """``merge_provenance.json``: where a split came from and what it kept."""
+    payload = {**info, "n_chunks": dict(counts)}
+    (output_dir / "merge_provenance.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+
 def _split_output_paths(output_dir: Path) -> dict[str, Path]:
     """``{"train": .../train.npz, ...}`` for a directory of splits."""
     return {sname: output_dir / f"{sname}.npz" for sname in _SPLITS}
@@ -1150,6 +1226,7 @@ def merge_and_split_chunks(
     split_by: str | None = None,
     holdout_runs: Collection[str] | None = None,
     allow_single_run_classes: bool = False,
+    split_from: Path | None = None,
 ) -> tuple[list[dict], list[dict], list[dict]] | dict[str, Any]:
     """
     Merge multiple chunk files and split at read level to prevent data leakage.
@@ -1258,9 +1335,14 @@ def merge_and_split_chunks(
             "A run-held-out split needs output_dir and cannot be combined with relabel_pairwise "
             "(use relabel_by_file)"
         )
+    if split_from is not None and (run_split or split_by is not None):
+        raise ValueError("split_from cannot be combined with split_by / holdout_runs")
     if seed is not None:
         random.seed(seed)
-    if run_split:
+    provenance: dict[str, Any] | None = None
+    if split_from is not None:
+        split_read_ids, provenance = _split_from_plan(input_paths, split_from)
+    elif run_split:
         assert output_dir is not None
         if relabel_by_file is not None:
             file_labels = [relabel_by_file[p][1] for p in input_paths]
@@ -1296,6 +1378,8 @@ def merge_and_split_chunks(
             label_overrides=label_overrides,
             source_group_overrides={p: _source_group_from_path(p) for p in input_paths},
         )
+        if provenance is not None:
+            _write_merge_provenance(output_dir, provenance, counts)
 
         logger.info("Final chunk distribution:")
         for sname in _SPLITS:
@@ -1455,6 +1539,7 @@ def merge_and_split_multiclass(
     split_by: str | None = None,
     holdout_runs: Collection[str] | None = None,
     allow_single_run_classes: bool = False,
+    split_from: Path | None = None,
 ) -> dict[str, Any]:
     """Merge N chunk files into a multi-class dataset with label_int 0..N-1.
 
@@ -1477,6 +1562,9 @@ def merge_and_split_multiclass(
         holdout_runs: Run ids to hold out as test (implies the run-level split).
         allow_single_run_classes: Let a class with fewer than two runs fall
             back to a read-level split instead of raising.
+        split_from: Directory of an earlier merge (``train/val/test.npz``);
+            reproduces its read-level assignment, dropping reads absent from
+            it. Mutually exclusive with ``split_by`` / ``holdout_runs``.
 
     Returns:
         Statistics dict with n_total, n_train, n_val, n_test, label_map.
@@ -1497,7 +1585,12 @@ def merge_and_split_multiclass(
     if seed is not None:
         random.seed(seed)
 
-    if is_run_split(split_by, holdout_runs):
+    provenance: dict[str, Any] | None = None
+    if split_from is not None:
+        if split_by is not None or holdout_runs:
+            raise ValueError("split_from cannot be combined with split_by / holdout_runs")
+        split_read_ids, provenance = _split_from_plan(input_paths, split_from)
+    elif is_run_split(split_by, holdout_runs):
         logger.info("Pass 1: Collecting read IDs and run ids")
         split_read_ids = _run_split_plan(
             input_paths,
@@ -1541,6 +1634,8 @@ def merge_and_split_multiclass(
         label_overrides=_multiclass_label_overrides(input_paths, labels, label_to_int),
         source_group_overrides={p: _source_group_from_path(p) for p in input_paths},
     )
+    if provenance is not None:
+        _write_merge_provenance(output_dir, provenance, counts)
 
     logger.info(
         f"Multi-class split: train={counts['train']}, val={counts['val']}, test={counts['test']}"
