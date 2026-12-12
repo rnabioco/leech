@@ -805,6 +805,7 @@ def find_focus_bases(
     alignment: pysam.AlignedSegment | None,
     motif_config: MotifConfig,
     motif_searcher: MotifSearcher | None,
+    kmer_context: int = DEFAULT_KMER_CONTEXT,
 ) -> list[MotifMatch]:
     """Which bases of a read contribute chunks.
 
@@ -825,6 +826,8 @@ def find_focus_bases(
         alignment: BAM alignment (or mock), required for reference search.
         motif_config: Motif, offset, and search mode.
         motif_searcher: Searcher strategy; required when a motif is set.
+        kmer_context: Bases of k-mer context on each side; the all-bases
+            fallback skips this many bases at each edge (issues #151, #288).
 
     Returns:
         One :class:`~leech.io.motif_search.MotifMatch` per focus base, with
@@ -838,7 +841,10 @@ def find_focus_bases(
     """
     if motif_config.motif is None:
         # No motif: every base, minus the edges that cannot hold a k-mer.
-        return [MotifMatch(pos) for pos in range(5, max(5, len(sequence) - 5))]
+        return [
+            MotifMatch(pos)
+            for pos in range(kmer_context, max(kmer_context, len(sequence) - kmer_context))
+        ]
 
     if motif_searcher is None:
         raise ValueError("motif_searcher required when motif is provided")
@@ -895,7 +901,8 @@ def extract_training_chunks(
         base_idx = int(np.searchsorted(leech_read.seq_to_sig_map, anchor_sample, side="right") - 1)
         # Respect the same edge guard the all-bases fallback uses below so
         # chunks always have enough kmer context on both sides.
-        base_idx = int(np.clip(base_idx, 5, leech_read.num_bases - 6))
+        k = chunk_config.kmer_context
+        base_idx = int(np.clip(base_idx, k, leech_read.num_bases - k - 1))
         focus_bases = [MotifMatch(base_idx)]
     else:
         # Set numeric labels for all bases if provided (file-level mode).
@@ -912,6 +919,7 @@ def extract_training_chunks(
             alignment=leech_read.metadata.get("alignment"),
             motif_config=motif_config,
             motif_searcher=motif_searcher,
+            kmer_context=chunk_config.kmer_context,
         )
 
     # Extract chunks

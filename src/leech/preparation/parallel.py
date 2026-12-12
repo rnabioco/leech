@@ -446,6 +446,7 @@ def _find_motif_positions(
         alignment=alignment,
         motif_config=config.motif,
         motif_searcher=motif_searcher,
+        kmer_context=config.chunk.kmer_context,
     )
 
 

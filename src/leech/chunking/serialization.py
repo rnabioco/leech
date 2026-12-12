@@ -14,6 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
+from leech.chunking.extractor import resolve_feature_window
+from leech.constants import DEFAULT_KMER_CONTEXT
+
 logger = logging.getLogger("leech.chunking.serialization")
 
 # Chunk fields `load_chunks(..., defer=...)` can skip. These are the per-chunk
@@ -456,8 +459,16 @@ def iter_chunk_columns(chunks: list[dict]) -> Iterator[tuple[str, np.ndarray | l
         )  # Numeric label or -1
         read_ids.append(chunk["read_id"])
         base_indices.append(chunk["base_idx"])
-        feature_starts.append(chunk.get("feature_start", -5))
-        feature_ends.append(chunk.get("feature_end", 5))
+        # Chunks from get_chunk always carry the resolved window. A legacy
+        # loaded chunk may not; resolve it from kmer_context (default 5)
+        # rather than hardcoding -5/5 (issue #151).
+        fs, fe, _ = resolve_feature_window(
+            chunk.get("feature_start"),
+            chunk.get("feature_end"),
+            chunk.get("kmer_context", DEFAULT_KMER_CONTEXT),
+        )
+        feature_starts.append(fs)
+        feature_ends.append(fe)
         source_groups.append(_text(chunk.get("source_group")))
         reference_names.append(_text(chunk.get("reference_name")))
         # POD5 run identity. `_text` so a missing/None value is "", never the
