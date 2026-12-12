@@ -165,8 +165,11 @@ jobs:
         # short-summary section (piped below into the job summary) totals them
         # -- so a jump in skip count from a dropped leech_core is visible
         # without opening the raw log.
+        # -n auto: pytest-xdist, one worker per vCPU (pytest-cov merges the
+        # per-worker coverage data). Measured 2x locally with identical
+        # pass/skip counts.
         run: |
-          uv run --no-sync pytest -rs --cov=leech --cov-report=xml --cov-report=term \
+          uv run --no-sync pytest -n auto -rs --cov=leech --cov-report=xml --cov-report=term \
             2>&1 | tee pytest-output.log
 
       - uses: ./.github/actions/pytest-skip-summary
