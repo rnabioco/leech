@@ -146,9 +146,11 @@ uv run leech predict \
 The output BAM file will contain modification probability tags for each base.
 
 !!! note
-    Reads that never reach scoring (for example, reads without the motif or
-    without signal) are not copied to the output BAM, so it can hold fewer
-    records than the input. Compare the read counts in the log summary.
+    The output BAM only contains the records `leech predict` reads: unmapped,
+    secondary and supplementary alignments, alignments below `--min-mapq`, and
+    records missing the required `mv`/`ns` tags are not copied, so it can hold
+    fewer records than the input. Reads that are read but get no prediction are
+    written without prediction tags.
 
 ## Beyond single-sample workflows
 
