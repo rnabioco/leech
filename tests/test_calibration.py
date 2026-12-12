@@ -419,3 +419,13 @@ class TestCalibrateModelFeatureChannelSelection:
             calibrate_model(model_dir, temp_chunks_file, device="cpu", batch_size=4)
 
         assert seen_selection == [None]
+
+
+def test_multiclass_ece_single_implementation():
+    """evaluation reuses calibration's multiclass ECE rather than a copy."""
+    from leech import calibration, evaluation
+
+    assert (
+        evaluation._expected_calibration_error_multiclass
+        is calibration._expected_calibration_error_multiclass
+    )

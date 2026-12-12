@@ -37,7 +37,7 @@ from leech.inference.helpers import (
     prepare_signal_channels,
     validate_inference_shapes,
 )
-from leech.io.bam_reader import count_bam_reads, iter_bam_batches
+from leech.io.bam_reader import BamFilterStats, count_bam_reads, iter_bam_batches
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
 from leech.models.inference_wrapper import ModelInferenceWrapper
@@ -658,6 +658,7 @@ def run_inference(
 
     logger.info(f"Streaming inference with read_batch_size={read_batch_size}")
 
+    bam_drops = BamFilterStats()
     n_total_reads = count_bam_reads(bam_path)
     n_total_mega_batches = math.ceil(n_total_reads / read_batch_size) if n_total_reads > 0 else 0
     logger.info(
@@ -769,7 +770,7 @@ def run_inference(
 
             with mp.Pool(processes=num_workers) as pool:
                 for aln_batch in iter_bam_batches(
-                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
                 ):
                     logger.info(f"Mega-batch: {len(aln_batch)} alignments read from BAM")
 
@@ -1245,7 +1246,10 @@ def run_inference(
                             _meta_future = None
 
                             for aln_batch in iter_bam_batches(
-                                bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                                bam_path,
+                                batch_size=read_batch_size,
+                                min_mapq=min_mapq,
+                                stats=bam_drops,
                             ):
                                 if _prev is not None:
                                     p_future, p_meta, p_aln = _prev
@@ -1360,7 +1364,7 @@ def run_inference(
                 else:
                     # ---- Non-prefetch fallback paths ----
                     for aln_batch in iter_bam_batches(
-                        bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                        bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
                     ):
                         if _use_rust_extraction:
                             # ---- Rust monolithic hot path (no prefetch) ----
@@ -1460,6 +1464,11 @@ def run_inference(
 
     logger.info("Inference complete!")
     logger.info(f"Reads processed: {total_reads}")
+    if bam_drops.total_dropped:
+        logger.info(
+            f"{bam_drops.summary()}. Dropped records are not passed through to the "
+            f"output BAM; only reads that were predicted on are written."
+        )
     logger.info(f"Total predictions: {total_predictions}")
     if total_reads > 0 and total_predictions == 0:
         # One loud line, not only the per-read ones (issue #456). Zero is
