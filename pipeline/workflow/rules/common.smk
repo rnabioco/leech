@@ -372,9 +372,11 @@ def build_chemistry_arg():
     chemistry = config.get("chemistry", None)
     if not chemistry:
         return ""
-    if chemistry not in ("rna004", "dna-r10", "custom"):
+    from leech.chemistry import CHEMISTRIES
+
+    if chemistry not in CHEMISTRIES:
         raise WorkflowError(
-            f"config 'chemistry' must be one of rna004, dna-r10, custom; got {chemistry!r}"
+            f"config 'chemistry' must be one of {', '.join(CHEMISTRIES)}; got {chemistry!r}"
         )
     return f"--chemistry {chemistry}"
 
