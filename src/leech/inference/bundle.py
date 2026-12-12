@@ -37,7 +37,13 @@ from leech.inference.helpers import (
     prepare_inference_features,
     validate_inference_shapes,
 )
-from leech.io.bam_reader import ReadInfo, count_bam_reads, iter_bam_batches
+from leech.io.bam_reader import (
+    BamFilterStats,
+    ReadInfo,
+    count_bam_reads,
+    iter_bam_batches,
+    raise_if_strand_excluded_everything,
+)
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
 from leech.model_export import deserialize_exported_model, deserialize_traced_model
@@ -532,6 +538,7 @@ def run_bundle_inference(
 
     n_reads = 0
     n_predicted = 0
+    bam_drops = BamFilterStats()
 
     bundle_signal_config = SignalConfig(
         reverse_signal=reverse_signal,
@@ -677,7 +684,7 @@ def run_bundle_inference(
             logger.info("Rust bundle inference: serial mega-batches")
 
             for aln_batch in iter_bam_batches(
-                bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
             ):
                 read_probs.clear()
 
@@ -820,7 +827,7 @@ def run_bundle_inference(
 
             with mp.Pool(processes=num_workers) as pool:
                 for aln_batch in iter_bam_batches(
-                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
                 ):
                     read_probs.clear()
 
@@ -931,7 +938,7 @@ def run_bundle_inference(
 
         with POD5Reader(pod5_path) as pod5_reader:
             for aln_batch in iter_bam_batches(
-                bam_path, batch_size=read_batch_size, min_mapq=min_mapq
+                bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
             ):
                 # Preload POD5 signals for this mega-batch
                 batch_rids = [
@@ -1074,6 +1081,9 @@ def run_bundle_inference(
     logger.info(f"Predicted {n_predicted} reads")
     bam_out.close()
     gpu_runner.shutdown()
+    if bam_drops.total_dropped:
+        logger.info(f"{bam_drops.summary()}.")
+    raise_if_strand_excluded_everything(bam_drops, n_reads)
 
     logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
     logger.info(f"Output written to: {output_path}")

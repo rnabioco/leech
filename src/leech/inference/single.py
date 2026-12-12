@@ -37,7 +37,14 @@ from leech.inference.helpers import (
     prepare_signal_channels,
     validate_inference_shapes,
 )
-from leech.io.bam_reader import BamFilterStats, count_bam_reads, iter_bam_batches
+from leech.io.bam_reader import (
+    BamFilterStats,
+    count_bam_reads,
+    iter_bam_batches,
+)
+from leech.io.bam_reader import (
+    raise_if_strand_excluded_everything as _raise_if_strand_excluded_everything,
+)
 from leech.io.motif_search import get_motif_searcher
 from leech.io.pod5_reader import POD5Reader
 from leech.models.inference_wrapper import ModelInferenceWrapper
@@ -1469,6 +1476,7 @@ def run_inference(
             f"{bam_drops.summary()}. Dropped records are not passed through to the "
             f"output BAM; only reads that were predicted on are written."
         )
+    _raise_if_strand_excluded_everything(bam_drops, total_reads)
     logger.info(f"Total predictions: {total_predictions}")
     if total_reads > 0 and total_predictions == 0:
         # One loud line, not only the per-read ones (issue #456). Zero is

@@ -38,7 +38,15 @@ def collect_read_infos(
 
     read_infos = []
 
-    for aln in iter_bam_alignments(bam_path, min_mapq=min_mapq, require_tags=require_tags):
+    # Reverse-strand and split reads are included: fixtures here exercise the
+    # unoriented path on purpose (issue #514), unlike `data prepare`.
+    for aln in iter_bam_alignments(
+        bam_path,
+        min_mapq=min_mapq,
+        require_tags=require_tags,
+        include_reverse=True,
+        include_split=True,
+    ):
         try:
             read_info = ReadInfo(aln)
             # This one collects the whole BAM into a list with nothing else

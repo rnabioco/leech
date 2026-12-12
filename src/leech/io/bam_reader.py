@@ -33,6 +33,16 @@ class BamFilterStats:
     below_min_mapq: int = 0
     missing_tags: int = 0
     missing_name_or_sequence: int = 0
+    #: Split reads (dorado's ``pi`` parent-id tag; issue #514 D7). Their signal
+    #: is a sub-range of the parent read's, so the read id is absent from the
+    #: POD5 -- counted here rather than as "absent from POD5", a failure mode
+    #: that means something else.
+    split_reads: int = 0
+    #: Reverse-strand alignments (issue #514 D6). BAM SEQ/CIGAR/MD are
+    #: reference-forward while ``mv``/``ts``/``ns`` are in read order, so such a
+    #: read processed as forward is registered against the wrong bases. Excluded
+    #: until orientation is implemented.
+    reverse_strand: int = 0
 
     @property
     def total_dropped(self) -> int:
@@ -43,7 +53,22 @@ class BamFilterStats:
             + self.below_min_mapq
             + self.missing_tags
             + self.missing_name_or_sequence
+            + self.split_reads
+            + self.reverse_strand
         )
+
+    def to_dict(self) -> dict[str, int]:
+        """The counters by name, for ``prepare_config.json``."""
+        return {
+            "unmapped": self.unmapped,
+            "secondary": self.secondary,
+            "supplementary": self.supplementary,
+            "below_min_mapq": self.below_min_mapq,
+            "missing_tags": self.missing_tags,
+            "missing_name_or_sequence": self.missing_name_or_sequence,
+            "split_reads": self.split_reads,
+            "reverse_strand": self.reverse_strand,
+        }
 
     def summary(self) -> str:
         return (
@@ -51,7 +76,23 @@ class BamFilterStats:
             f"(unmapped={self.unmapped}, secondary={self.secondary}, "
             f"supplementary={self.supplementary}, below min-mapq={self.below_min_mapq}, "
             f"missing mv/ns tags={self.missing_tags}, "
-            f"missing name/sequence={self.missing_name_or_sequence})"
+            f"missing name/sequence={self.missing_name_or_sequence}, "
+            f"split reads={self.split_reads}, "
+            f"reverse-strand alignments={self.reverse_strand})"
+        )
+
+
+def raise_if_strand_excluded_everything(stats: BamFilterStats, n_reads: int) -> None:
+    """Raise when no read remained and the reader excluded reverse-strand/split
+    records -- so an all-reverse BAM reads as that, not as a motif problem."""
+    if n_reads == 0 and (stats.reverse_strand or stats.split_reads):
+        raise RuntimeError(
+            "No reads remain after strand/split exclusion: "
+            f"{stats.reverse_strand} reverse-strand alignment(s) and "
+            f"{stats.split_reads} split read(s) were excluded "
+            '(strand_policy: "forward"; reverse-strand alignments are not yet oriented, '
+            f"and processing them as forward registers them against the wrong bases). "
+            f"{stats.summary()}."
         )
 
 
@@ -125,6 +166,8 @@ def iter_bam_alignments(
     include_unmapped: bool = False,
     include_secondary: bool = False,
     include_supplementary: bool = False,
+    include_reverse: bool = False,
+    include_split: bool = False,
     stats: BamFilterStats | None = None,
 ) -> Iterator[pysam.AlignedSegment]:
     """
@@ -137,6 +180,11 @@ def iter_bam_alignments(
         include_unmapped: Include unmapped reads
         include_secondary: Include secondary alignments
         include_supplementary: Include supplementary alignments
+        include_reverse: Include reverse-strand alignments. Off by default
+            (``strand_policy: "forward"``): they are processed as forward
+            everywhere downstream, which registers them against the wrong bases
+            (issue #514 D6).
+        include_split: Include split reads (``pi`` tag). Off by default (D7).
         stats: Optional counter updated in place with records dropped by filtering
 
     Yields:
@@ -178,6 +226,13 @@ def iter_bam_alignments(
             # Check for required fields
             if aln.query_name is None or aln.query_sequence is None:
                 stats.missing_name_or_sequence += 1
+                continue
+
+            if not include_split and aln.has_tag("pi"):
+                stats.split_reads += 1
+                continue
+            if not include_reverse and aln.is_reverse:
+                stats.reverse_strand += 1
                 continue
 
             yield aln
@@ -334,6 +389,7 @@ def iter_read_info_batches(
     batch_size: int = 5000,
     min_mapq: int = 0,
     require_tags: list[str] | None = None,
+    stats: BamFilterStats | None = None,
 ) -> Iterator[list[ReadInfo]]:
     """
     Yield batches of ReadInfo objects from a BAM file.
@@ -357,6 +413,9 @@ def iter_read_info_batches(
         batch_size: Number of reads per batch
         min_mapq: Minimum mapping quality
         require_tags: List of required BAM tags (default: ["mv", "ns"])
+        stats: Optional counter updated in place with records dropped by
+            filtering -- including the reverse-strand and split reads
+            excluded under ``strand_policy: "forward"``.
 
     Yields:
         Lists of ReadInfo objects, each up to batch_size long
@@ -368,7 +427,9 @@ def iter_read_info_batches(
     cl_reads_checked = 0
     cl_tag_found = False
     cl_warned = False
-    for aln in iter_bam_alignments(bam_path, min_mapq=min_mapq, require_tags=require_tags):
+    for aln in iter_bam_alignments(
+        bam_path, min_mapq=min_mapq, require_tags=require_tags, stats=stats
+    ):
         try:
             read_info = ReadInfo(aln)
         except Exception as e:

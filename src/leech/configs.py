@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from leech.signal_refine import SigMapRefiner
 
 
+#: The one strand policy ``iter_bam_alignments`` implements today.
+STRAND_POLICY = "forward"
+
+
 @dataclass
 class SignalConfig:
     """How raw signal is processed into a LeechRead."""
@@ -203,6 +207,11 @@ class PrepareConfig:
         return {
             "anchor": self.signal.anchor,
             "chemistry": self.chemistry,
+            # Which alignments the BAM reader let through (issue #514 D6): only
+            # forward-strand ones, until orientation is implemented. Absent in a
+            # sidecar written before this, whose corpus processed reverse-strand
+            # reads as forward.
+            "strand_policy": STRAND_POLICY,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,
             "refine_signal_map": self.signal.refine_signal_map,
