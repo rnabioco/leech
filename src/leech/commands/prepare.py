@@ -478,6 +478,7 @@ def handle_prepare(
         with open(prepare_config_path) as f:
             _cfg_json = _json.load(f)
         _cfg_json["attrition"] = stats.get("attrition", {})
+        _cfg_json["bam_filter"] = stats.get("bam_filter", {})
         with open(prepare_config_path, "w") as f:
             _json.dump(_cfg_json, f, indent=2)
 

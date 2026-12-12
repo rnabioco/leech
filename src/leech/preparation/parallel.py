@@ -55,7 +55,11 @@ from leech.chunking import (
 )
 from leech.configs import PrepareConfig
 from leech.io import ReadInfo, get_motif_searcher, iter_read_info_batches
-from leech.io.bam_reader import count_bam_reads
+from leech.io.bam_reader import (
+    BamFilterStats,
+    count_bam_reads,
+    raise_if_strand_excluded_everything,
+)
 from leech.io.motif_search import MotifMatch, MotifSearcher
 from leech.io.pod5_reader import read_pod5_signals_batch_cached
 from leech.preparation.reader import build_leech_read
@@ -813,6 +817,7 @@ def _iter_rust_batches(
     min_mapq: int,
     num_workers: int,
     kmer_levels=None,
+    bam_stats: BamFilterStats | None = None,
 ) -> Iterator[BatchOutcome]:
     """Yield a :class:`BatchOutcome` per batch, ``num_workers`` in flight.
 
@@ -842,7 +847,9 @@ def _iter_rust_batches(
     built ONCE by the caller and shared read-only across every concurrently
     dispatched batch -- see :func:`_prepare_batch_rust`.
     """
-    batches = iter_read_info_batches(bam_path, batch_size=chunk_size, min_mapq=min_mapq)
+    batches = iter_read_info_batches(
+        bam_path, batch_size=chunk_size, min_mapq=min_mapq, stats=bam_stats
+    )
     max_in_flight = max(1, num_workers)
     window = 2 * max_in_flight
 
@@ -917,6 +924,7 @@ def _iter_python_batches(
     chunk_size: int,
     min_mapq: int,
     num_workers: int,
+    bam_stats: BamFilterStats | None = None,
 ) -> Iterator[BatchOutcome]:
     """Yield a :class:`BatchOutcome` per batch from a pool of worker processes.
 
@@ -939,7 +947,9 @@ def _iter_python_batches(
 
     def _worker_arg_stream():
         for seq, read_batch in enumerate(
-            iter_read_info_batches(bam_path, batch_size=chunk_size, min_mapq=min_mapq)
+            iter_read_info_batches(
+                bam_path, batch_size=chunk_size, min_mapq=min_mapq, stats=bam_stats
+            )
         ):
             batch_sizes[seq] = len(read_batch)
             yield (seq, read_batch)
@@ -1159,6 +1169,10 @@ def prepare_training_data_parallel(
     total_missing_from_pod5 = 0
     failed_batches = 0
     total_attrition: Counter = Counter()
+    # Records the BAM reader dropped before any read reached a worker, by
+    # reason -- including reverse-strand alignments and split reads, which are
+    # excluded under `strand_policy: "forward"` (issue #514 S3).
+    bam_stats = BamFilterStats()
 
     use_progress_bar = sys.stdout.isatty()
     monitor = _ThroughputMonitor(backend)
@@ -1194,6 +1208,7 @@ def prepare_training_data_parallel(
             min_mapq=min_mapq,
             num_workers=num_workers,
             kmer_levels=kmer_levels,
+            bam_stats=bam_stats,
         )
     else:
         # Python multiprocessing fallback: one worker process per batch, each
@@ -1205,6 +1220,7 @@ def prepare_training_data_parallel(
             chunk_size=chunk_size,
             min_mapq=min_mapq,
             num_workers=num_workers,
+            bam_stats=bam_stats,
         )
 
     if use_progress_bar:
@@ -1265,8 +1281,12 @@ def prepare_training_data_parallel(
             if batches_completed % log_interval == 0:
                 monitor.log_progress(batches_completed, total_reads, total_chunks)
 
+    if bam_stats.total_dropped:
+        logger.info(f"{bam_stats.summary()}.")
+    raise_if_strand_excluded_everything(bam_stats, total_reads)
     if total_reads == 0:
         return [], {
+            "bam_filter": bam_stats.to_dict(),
             "total_reads": 0,
             "reads_with_motif": 0,
             "reads_without_motif": 0,
@@ -1293,6 +1313,7 @@ def prepare_training_data_parallel(
         0, total_reads - reads_with_chunks - total_failed_reads - total_missing_from_pod5
     )
     stats = {
+        "bam_filter": bam_stats.to_dict(),
         "total_reads": total_reads,
         "reads_with_motif": reads_with_chunks,
         "reads_without_motif": reads_without_motif,
