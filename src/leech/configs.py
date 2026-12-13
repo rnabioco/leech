@@ -203,6 +203,11 @@ class PrepareConfig:
     #: against the declared chemistry (issue #514 S5); None when not checked.
     chemistry_verification: dict | None = None
 
+    #: Basecaller model(s) and dorado version(s) from the BAM header
+    #: (``leech.io.run_info.read_basecaller_provenance``, issue #399); None when
+    #: not read. Carried into the model's config.json, where ``predict`` checks it.
+    basecaller: dict | None = None
+
     def to_dict(self) -> dict:
         """Serialize to a JSON-safe dict (excludes non-serializable fields)."""
         kmer_table_sha256: str | None = None
@@ -224,6 +229,7 @@ class PrepareConfig:
             # reads as forward.
             "strand_policy": STRAND_POLICY,
             "chemistry_verification": self.chemistry_verification,
+            "basecaller": self.basecaller,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,
             "refine_signal_map": self.signal.refine_signal_map,

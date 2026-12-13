@@ -378,6 +378,7 @@ def run_inference(
     copy_tags: list[str] | None = None,
     parameter_sources: dict[str, bool] | None = None,
     kmer_table: Path | None = None,
+    strict_provenance: bool = False,
 ) -> None:
     """
     Run inference on POD5 and BAM files.
@@ -429,6 +430,9 @@ def run_inference(
             equals its own default is still checked against the model config
             rather than assumed to be "not passed" (see
             ``InferenceSpec.from_config``).
+        strict_provenance: Refuse (instead of warn) when the BAM's basecaller
+            differs from the one the model's config records, or either is
+            unrecorded (issue #399).
     """
     logger.info(f"Extraction backend: {backend}")
 
@@ -440,6 +444,11 @@ def run_inference(
         wrapper_or_model, config = load_model_auto(model_path, device=device)
     else:
         raise ValueError("Either model_and_config or model_path must be provided")
+
+    # The basecaller the model trained on vs the one behind this BAM (#399).
+    from leech.io.run_info import check_basecaller_provenance
+
+    check_basecaller_provenance(config.get("basecaller"), bam_path, strict=strict_provenance)
 
     # Determine if this is a Remora model or a leech model
     is_remora = config.get("is_remora", False)

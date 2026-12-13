@@ -106,6 +106,7 @@ whenever the test corpus carries the field.
 |--------|---------|-------------|
 | `--refine-signal-map / --no-refine-signal-map` | enabled | Refine move-table base boundaries against expected k-mer levels. Use `--no-refine-signal-map` for DNA. |
 | `--kmer-table FILE` | *(bundled)* | K-mer level table; defaults to the table shipped with leech (RNA004 only). Its sha256 is recorded in `prepare_config.json` |
+| *(automatic)* | | The BAM header's basecaller model(s) (`name@version`) and dorado version(s) are recorded in `prepare_config.json` as `basecaller` (`models`, `dorado_versions`; empty = the header does not say) and carried into the trained model's `config.json` |
 | `--kmer-center-idx INT` | `k // 2` (4 for a 9-mer) | 0-based position within the table's k-mer that its level is attributed to. Resolved once in Python and passed to both backends; recorded in `prepare_config.json`. A table that is not a full `4**k` table, or an out-of-range index, raises |
 | `--scale-iters INT` | `2` | `-1` = no refinement; `0` = one banded-DP pass without rescaling; `N` = N passes with Theil-Sen rescaling between them |
 
@@ -806,6 +807,7 @@ leech predict --pod5 FILE --bam FILE --output FILE (--model DIR | --bundle FILE 
 | `--base-justify STR` | `center` | Signal chunk centering |
 | `--no-reverse-signal` | *(off)* | Only for legacy models that record no orientation. Orientation is read from the model's recorded `reverse_signal`; a flag that contradicts it raises |
 | `--kmer-table FILE` | *(bundled RNA004)* | Level table the model was trained against. Must match the model's recorded `kmer_table_sha256` or predict raises (a model recording no hash is logged as unverified) |
+| `--strict-provenance` | *(off)* | Refuse to run when the BAM header's basecaller model/version differs from the one recorded in the model's `config.json` (`basecaller`, copied from `prepare_config.json`), or when either side records none. Without it a mismatch warns. Covers `--model`, `--pair` and multiclass bundles; not yet the pairwise/one-vs-all `--all` bundle path |
 | `--positions-per-read INT` | all | Bundle predict only: cap on motif sites scored per read, lowest position first. BAM `aa/ac/am/pn/pp` describe the first site; reads with several also carry `sp/sa/sc`; the TSV has one row per site and a `position` column |
 
 **Confidence and abstention:**

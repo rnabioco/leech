@@ -258,6 +258,16 @@ def handle_prepare(
 
     chemistry_verification = verify_chemistry_against_data(chemistry, pod5, bam)
 
+    # Which basecaller produced the move tables (issue #399): recorded so the
+    # model config can carry it and `predict` can warn on a different one.
+    from leech.io.run_info import read_basecaller_provenance
+
+    basecaller_provenance = read_basecaller_provenance(bam)
+    if not basecaller_provenance["models"]:
+        logger.warning(
+            "The BAM header names no basecaller model; prepare_config.json will record none."
+        )
+
     resolved_signal_len: int | None = None
     if signal_context_bases is not None:
         left_bases, right_bases = signal_context_bases
@@ -488,6 +498,7 @@ def handle_prepare(
         samples_per_base=samples_per_base_block,
         chemistry=chemistry,
         chemistry_verification=chemistry_verification,
+        basecaller=basecaller_provenance,
     )
 
     # Write preparation config sidecar for downstream provenance

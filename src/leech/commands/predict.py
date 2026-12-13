@@ -65,6 +65,7 @@ def handle_predict(
     parameter_sources: dict[str, bool] | None = None,
     positions_per_read: int | None = None,
     kmer_table: Path | None = None,
+    strict_provenance: bool = False,
 ) -> None:
     """
     Handle the predict command logic.
@@ -92,6 +93,8 @@ def handle_predict(
         read_batch_size: Reads per mega-batch for memory-bounded streaming
         kmer_table: Level table the model was trained against, when it is not the
             bundled RNA004 one (checked against the model's recorded sha256)
+        strict_provenance: Refuse when the BAM's basecaller differs from the model's
+            recorded one (single-model and multiclass-bundle inference).
         positions_per_read: Cap on motif sites scored per read for pairwise /
             one-vs-all bundles (``None`` = all)
     """
@@ -139,6 +142,7 @@ def handle_predict(
                 copy_tags=copy_tags,
                 parameter_sources=parameter_sources,
                 kmer_table=kmer_table,
+                strict_provenance=strict_provenance,
             )
         else:
             if output_format == "tsv":
@@ -220,6 +224,7 @@ def handle_predict(
             no_compile=no_compile,
             parameter_sources=parameter_sources,
             kmer_table=kmer_table,
+            strict_provenance=strict_provenance,
         )
 
     console.print("[bold green]Inference complete![/bold green]")

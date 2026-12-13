@@ -111,6 +111,12 @@ from leech.constants import DEFAULT_DEVICE
     help="K-mer level table the model was trained against, if not the bundled RNA004 table. It must match the model's recorded sha256 or predict refuses to run.",
 )
 @click.option(
+    "--strict-provenance",
+    is_flag=True,
+    default=False,
+    help="Refuse to predict when the BAM's basecaller model/version differs from the one the model was trained on (or either is unrecorded). Without it a mismatch only warns. Applies to --model, --pair and multiclass bundles.",
+)
+@click.option(
     "--anchor",
     type=click.Choice(["basecall", "reference"]),
     default="reference",
@@ -211,6 +217,7 @@ def predict(
     base_justify,
     no_reverse_signal,
     kmer_table,
+    strict_provenance,
     anchor,
     reference_anchored,
     reference_fasta,
@@ -285,6 +292,7 @@ def predict(
         base_justify=base_justify,
         no_reverse_signal=no_reverse_signal,
         kmer_table=kmer_table,
+        strict_provenance=strict_provenance,
         anchor=anchor,
         reference_fasta=reference_fasta,
         motif=motif,
