@@ -78,6 +78,8 @@ def handle_train(
     focal_neg_gamma: float | None = None,
     standardize_features: bool = False,
     feature_channels: list[str] | None = None,
+    mod_code: str | None = None,
+    mod_base: str | None = None,
     **model_kwargs: Any,
 ) -> dict[str, Any]:
     """
@@ -250,6 +252,10 @@ def handle_train(
         "dwell_template_table_source",
         "dwell_template_table_sha256",
         "checkpoint_metric",
+        # SAM modified-base declaration (#514 S13): config.json provenance,
+        # never a constructor arg.
+        "mod_code",
+        "mod_canonical_base",
         # gridsearch's best_params.json (leech model optimize) records this
         # for provenance -- it's pure selection bookkeeping, not a model
         # constructor arg, so it must be stripped the same way
@@ -276,6 +282,10 @@ def handle_train(
     # unpack overwrites its own parameter with cfg's default unconditionally
     # -- so the explicit value from --model-config would be silently
     # reverted to the TrainConfig default instead of erroring or applying.
+    from leech.modbase import validate_mod_declaration
+
+    validate_mod_declaration(mod_code, mod_base)
+
     _train_config_defaults = TrainConfig()
     signal_kmer_context = extra_kwargs.pop(
         "signal_kmer_context", _train_config_defaults.signal_kmer_context
@@ -333,6 +343,8 @@ def handle_train(
         label_map=label_map,
         confound=confound,
         label_noise_rates=label_noise_rates,
+        mod_code=mod_code,
+        mod_base=mod_base,
         optim=OptimConfig(
             learning_rate=learning_rate,
             weight_decay=weight_decay,

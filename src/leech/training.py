@@ -3282,6 +3282,20 @@ def train_model(
         }
         logger.info("No prepare_config.json found, using correct defaults for preparation metadata")
 
+    # The SAM modified-base declaration (#514 S13), checked against what this
+    # run actually is: a binary model whose motif focus base it can describe.
+    from leech.modbase import validate_mod_declaration
+
+    _mod = validate_mod_declaration(
+        cfg.mod_code,
+        cfg.mod_base,
+        motif=motif or prepare_metadata.get("motif"),
+        motif_offset=(
+            motif_offset if motif else int(prepare_metadata.get("motif_offset", motif_offset))
+        ),
+        num_out=num_out,
+    )
+
     # Save config
     if dist_ctx.is_main:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -3438,6 +3452,10 @@ def train_model(
         # Basecaller model(s)/dorado version(s) behind the training BAM (#399);
         # null on corpora prepared before it was recorded. `predict` checks it.
         "basecaller": prepare_metadata.get("basecaller"),
+        # SAM modified-base declaration (#514 S13). Both null = predict writes
+        # only leech's own MP/lm tags; both set = standard MM/ML as well.
+        "mod_code": _mod[0] if _mod else None,
+        "mod_canonical_base": _mod[1] if _mod else None,
         # The recorded feature-channel list (issue #358), auto-carried from
         # the prepare sidecar so `leech predict` extracts exactly the rows
         # this checkpoint was trained on. A config lacking the key (a

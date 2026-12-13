@@ -21,6 +21,7 @@ nav = [
     { "Understanding Move Tables" = "guides/move-tables.md" },
     { "Dwell Time Features" = "guides/dwell-features.md" },
     { "Classification Tasks" = "guides/classification-tasks.md" },
+    { "Training on DNA" = "guides/dna-training.md" },
     { "Grid Search" = "grid-search/grid-search-usage.md" },
   ] },
   { "Reference" = [
