@@ -284,6 +284,29 @@ class TestTrainer:
         trainer.train(epochs=4, early_stopping_patience=2)
         assert self._patience_warnings(caplog) == []  # 3 remain
 
+    def test_end_of_run_summary_line_and_best_epoch_in_summary_json(
+        self, sample_model, sample_dataloader, tmp_path, caplog
+    ):
+        caplog.set_level("INFO", logger="leech.training")
+        trainer = Trainer(
+            model=sample_model,
+            model_type="ConvLSTMDwell",
+            train_loader=sample_dataloader,
+            val_loader=sample_dataloader,
+            device="cpu",
+            output_dir=tmp_path,
+        )
+        trainer.train(epochs=3, early_stopping_patience=0)
+        lines = [
+            r.getMessage() for r in caplog.records if r.getMessage().startswith("Best validation ")
+        ]
+        assert len(lines) == 1
+        assert f"at epoch {trainer.best_epoch} of 3 (patience counter " in lines[0]
+        with open(tmp_path / "summary.json") as f:
+            summary = json.load(f)
+        assert summary["best_epoch"] == trainer.best_epoch
+        assert summary["epochs_run"] == 3
+
     def test_best_model_tracking(self, sample_model, sample_dataloader, tmp_path):
         """Test that best model is tracked correctly."""
         trainer = Trainer(
