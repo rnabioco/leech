@@ -61,6 +61,7 @@ def handle_train(
     seq_encoding: str = "signal_kmer",
     allow_encoding_fallback: bool = True,
     strict_window: bool = False,
+    signal_dtype: str = "float32",
     balance_groups: bool = False,
     oversample_minority: bool = False,
     sample_weight_field: str | None = None,
@@ -128,6 +129,10 @@ def handle_train(
             (left_context/right_context, reached via --model-config) extends
             outside the stored chunk. Default False logs one warning per
             dataset the first time it happens.
+        signal_dtype: Resident dtype of the training signal tensor
+            ("float32" default, or "float16" to halve it; batches are cast
+            back to float32 after the gather). Recorded in config.json and
+            guarded on --resume.
         balance_groups: Balance sampling across source groups
         label_noise_rates: ``{source_group: flip_rate}`` for
             ``loss_type="noise_corrected_bce"``; unmapped groups get rate 0
@@ -211,6 +216,7 @@ def handle_train(
         "seq_encoding",
         "allow_encoding_fallback",
         "strict_window",
+        "signal_dtype",
         "balance_groups",
         "oversample_minority",
         "sample_weight_field",
@@ -319,6 +325,7 @@ def handle_train(
         left_context=left_context,
         right_context=right_context,
         strict_window=strict_window,
+        signal_dtype=signal_dtype,
         balance_groups=balance_groups,
         oversample_minority=oversample_minority,
         sample_weight_field=sample_weight_field,

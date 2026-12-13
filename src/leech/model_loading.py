@@ -202,6 +202,7 @@ _TRAINING_PARAMS = {
     "balance_groups",
     "oversample_minority",
     "min_label_quality",
+    "signal_dtype",
     "adversarial_lambda",
     "adversarial_anneal_epochs",
     "confound",

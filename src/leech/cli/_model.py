@@ -220,6 +220,16 @@ def train_crf(corpus, output_dir, arch_config, **options):
     "Default: log one warning per dataset the first time it happens.",
 )
 @click.option(
+    "--signal-dtype",
+    type=click.Choice(["float32", "float16"]),
+    default="float32",
+    show_default=True,
+    help="Resident dtype of the training signal tensor. float16 halves the largest "
+    "in-memory tensor (and it is held once per --gpus rank); batches are cast back to "
+    "float32 after the gather, so models and augmentation are unchanged. Rounds the "
+    "signal to fp16 (~1e-3 relative), so a --resume across a change is refused.",
+)
+@click.option(
     "--num-workers",
     type=int,
     default=0,
@@ -427,6 +437,7 @@ def train(
     seq_encoding,
     encoding_fallback,
     strict_window,
+    signal_dtype,
     num_workers,
     gpus,
     balance_groups,
@@ -517,6 +528,7 @@ def train(
         seq_encoding=seq_encoding,
         allow_encoding_fallback=encoding_fallback,
         strict_window=strict_window,
+        signal_dtype=signal_dtype,
         balance_groups=balance_groups,
         oversample_minority=oversample_minority,
         sample_weight_field=sample_weight_field,

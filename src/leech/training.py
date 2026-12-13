@@ -136,6 +136,12 @@ def _corpus_fingerprint(path: Path | None) -> dict[str, Any] | None:
     return {"path": str(path), "size": stat.st_size, "mtime": stat.st_mtime}
 
 
+#: Recipe keys added after checkpoints already existed, with the value those
+#: older checkpoints implicitly trained under -- so a pre-existing
+#: ``model_resume.pt`` without the key still resumes under the default.
+_RECIPE_KEY_DEFAULTS: dict[str, Any] = {"signal_dtype": "float32"}
+
+
 def _recipe_snapshot(cfg: TrainConfig, model_type: str) -> dict[str, Any]:
     """The part of the recipe a resume must match exactly.
 
@@ -177,6 +183,9 @@ def _recipe_snapshot(cfg: TrainConfig, model_type: str) -> dict[str, Any]:
         "grad_accum_split": optim["grad_accum_split"],
         "scheduler": full["scheduler"],
         "aux_head": full["aux_head"],
+        # fp16 residency rounds every training sample (#448): a different
+        # numeric recipe, so --resume must not cross it.
+        "signal_dtype": full["signal_dtype"],
     }
 
 
@@ -1141,9 +1150,9 @@ class Trainer:
         if resumed_recipe is not None:
             current_recipe = _recipe_snapshot(self.cfg, self.model_type)
             mismatched = {
-                key: (resumed_recipe.get(key), current_recipe[key])
+                key: (resumed_recipe.get(key, _RECIPE_KEY_DEFAULTS.get(key)), current_recipe[key])
                 for key in current_recipe
-                if current_recipe[key] != resumed_recipe.get(key)
+                if current_recipe[key] != resumed_recipe.get(key, _RECIPE_KEY_DEFAULTS.get(key))
             }
             if mismatched:
                 raise RuntimeError(
@@ -2332,6 +2341,7 @@ def train_model(
     left_context: int | None = None,
     right_context: int | None = None,
     strict_window: bool = False,
+    signal_dtype: str = "float32",
     balance_groups: bool = False,
     oversample_minority: bool = False,
     sample_weight_field: str | None = None,
@@ -2415,6 +2425,10 @@ def train_model(
             right_context reach outside the stored chunk (a corpus prepared
             with a narrower signal_context than this crop). Default False
             logs one warning for the whole dataset the first time it happens.
+        signal_dtype: Resident dtype of the stacked signal tensor, "float32"
+            (default, unchanged) or "float16" (issue #448: halves the largest
+            resident tensor; widened to float32 after the gather). Recorded in
+            config.json; ``--resume`` refuses to cross a change.
         feature_channels: Channel ablation (issue #358 follow-up) -- select
             and order a SUBSET of the training corpus's recorded
             ``feature_channels`` list (``prepare_config.json``, falling back
@@ -2481,6 +2495,7 @@ def train_model(
             left_context=left_context,
             right_context=right_context,
             strict_window=strict_window,
+            signal_dtype=signal_dtype,
             balance_groups=balance_groups,
             oversample_minority=oversample_minority,
             sample_weight_field=sample_weight_field,
@@ -2543,6 +2558,7 @@ def train_model(
     left_context = cfg.left_context
     right_context = cfg.right_context
     strict_window = cfg.strict_window
+    signal_dtype = cfg.signal_dtype
     balance_groups = cfg.balance_groups
     oversample_minority = cfg.oversample_minority
     sample_weight_field = cfg.sample_weight_field
@@ -2792,6 +2808,7 @@ def train_model(
         left_context=left_context,
         right_context=right_context,
         strict_window=strict_window,
+        signal_dtype=signal_dtype,
         confound_encoder=confound_encoder,
         label_noise_rates=label_noise_rates,
         cl_regression=cl_regression,
@@ -2824,6 +2841,7 @@ def train_model(
             left_context=left_context,
             right_context=right_context,
             strict_window=strict_window,
+            signal_dtype=signal_dtype,
             confound_encoder=confound_encoder,
             label_noise_rates=label_noise_rates,
             cl_regression=cl_regression,
@@ -3266,6 +3284,9 @@ def train_model(
         # downstream can tell whether a run was actually protected or merely
         # happened not to trigger the mismatch.
         "strict_window": strict_window,
+        # Resident dtype of the signal tensor (#448): fp16 rounds every sample,
+        # so a checkpoint that does not say which it trained on cannot be audited.
+        "signal_dtype": signal_dtype,
         # The effective encoding, not the requested one: a checkpoint that does
         # not record what it trained on cannot be audited after the fact (#230).
         "seq_encoding": effective_seq_encoding,

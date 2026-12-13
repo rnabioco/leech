@@ -212,6 +212,20 @@
 │                                                                     chunk. Default: log one      │
 │                                                                     warning per dataset the      │
 │                                                                     first time it happens.       │
+│         --signal-dtype                [float32|float16]             Resident dtype of the        │
+│                                                                     training signal tensor.      │
+│                                                                     float16 halves the largest   │
+│                                                                     in-memory tensor (and it is  │
+│                                                                     held once per --gpus rank);  │
+│                                                                     batches are cast back to     │
+│                                                                     float32 after the gather,    │
+│                                                                     so models and augmentation   │
+│                                                                     are unchanged. Rounds the    │
+│                                                                     signal to fp16 (~1e-3        │
+│                                                                     relative), so a --resume     │
+│                                                                     across a change is refused.  │
+│                                                                     [default: float32]           │
+│                                                                     (float32|float16)            │
 │         --num-workers                 INTEGER                       DataLoader workers (0=auto:  │
 │                                                                     up to 8 on GPU, capped by    │
 │                                                                     CPUs; 0 on CPU) (INTEGER)    │

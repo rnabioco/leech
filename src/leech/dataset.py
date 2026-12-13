@@ -90,7 +90,18 @@ _BASE_INT_MAP = np.full(256, -1, dtype=np.int8)
 _BASE_INT_MAP[:128] = sequence_to_int("".join(map(chr, range(128))))
 
 
-def _gather_rows(tensor: torch.Tensor, rows: np.ndarray) -> torch.Tensor:
+#: ``signal_dtype`` values ``LeechDataset`` accepts, and the numpy dtype each
+#: stores. ``float32`` is the historical behaviour; ``float16`` halves the
+#: resident signal tensor (ADR 0006 section 2, issue #448).
+SIGNAL_DTYPES: dict[str, np.dtype] = {
+    "float32": np.dtype(np.float32),
+    "float16": np.dtype(np.float16),
+}
+
+
+def _gather_rows(
+    tensor: torch.Tensor, rows: np.ndarray, out_dtype: np.dtype | None = None
+) -> torch.Tensor:
     """Take ``rows`` out of ``tensor`` along dim 0, off the ATen thread pool.
 
     ``tensor[torch.as_tensor(rows)]`` dispatches to ``index_select``, which
@@ -101,8 +112,15 @@ def _gather_rows(tensor: torch.Tensor, rows: np.ndarray) -> torch.Tensor:
     cores, against a run queue that already has work on it. A training loop
     contends with its own forward and backward for that pool, so take the
     version whose cost does not depend on who else is running.
+
+    ``out_dtype`` widens the gathered rows (fp16 resident signal -> fp32) in
+    numpy, right after the gather, for the same reason: ``Tensor.to`` would
+    hand the cast to the ATen pool too. ``None`` returns the gather as is.
     """
-    return torch.from_numpy(tensor.numpy()[rows])
+    gathered = tensor.numpy()[rows]
+    if out_dtype is not None and gathered.dtype != out_dtype:
+        gathered = gathered.astype(out_dtype)
+    return torch.from_numpy(gathered)
 
 
 def _byte_matrix(column: np.ndarray | None) -> np.ndarray | None:
@@ -857,6 +875,7 @@ class LeechDataset(Dataset):
         feature_channel_names: Sequence[str] | None = None,
         selected_feature_channels: Sequence[str] | None = None,
         min_label_quality: float | None = None,
+        signal_dtype: str = "float32",
     ):
         """
         Initialize dataset.
@@ -991,7 +1010,25 @@ class LeechDataset(Dataset):
                 boolean. Raises if the corpus has no scores or only some chunks
                 are scored (see :func:`leech.label_quality.gate_mask`). ``None``
                 (default) keeps every chunk.
+            signal_dtype: Resident dtype of the stacked signal tensor,
+                ``"float32"`` (default, byte-identical to before this existed)
+                or ``"float16"`` (issue #448, ADR 0006 section 2: halves the
+                largest resident tensor, ~28.8 of 36 GB on the production
+                corpus, and it is multiplied by ``--gpus`` since every rank
+                holds its own copy). Only the *stored* dtype changes: the
+                signal is rounded to fp16 once, when the block is prepared
+                (after pad/crop and the residual stack), and cast back to
+                float32 right after the numpy gather, before time-stretch,
+                augmentation or the model see it -- so nothing downstream is
+                fp16. ``signal_mode`` and ``signal_residual`` are unaffected
+                (the residual rides in the same tensor and is rounded with it).
         """
+        if signal_dtype not in SIGNAL_DTYPES:
+            raise ValueError(
+                f"signal_dtype must be one of {sorted(SIGNAL_DTYPES)}, got {signal_dtype!r}"
+            )
+        self.signal_dtype = signal_dtype
+        self._signal_store_dtype = SIGNAL_DTYPES[signal_dtype]
         self.chunk_path = chunk_path
         self._min_label_quality = min_label_quality
         self.signal_len = signal_len
@@ -1632,7 +1669,9 @@ class LeechDataset(Dataset):
                 signal_residual = signal_residual.astype(np.float32)
             focus_signal_pos = chunk.get("focus_signal_pos")
             fills["signals"].append(
-                self._prepare_signal(signal, signal_residual, focus_signal_pos=focus_signal_pos)
+                self._store_signal(
+                    self._prepare_signal(signal, signal_residual, focus_signal_pos=focus_signal_pos)
+                )
             )
 
             if "focus_idx" in fills:
@@ -1782,8 +1821,10 @@ class LeechDataset(Dataset):
             if residual is not None and residual.dtype != np.float32:
                 residual = residual.astype(np.float32)
             fills["signals"].extend(
-                self._prepare_signals_block(
-                    signal, residual, None if focus is None else focus[start:stop]
+                self._store_signal(
+                    self._prepare_signals_block(
+                        signal, residual, None if focus is None else focus[start:stop]
+                    )
                 )
             )
 
@@ -2078,6 +2119,22 @@ class LeechDataset(Dataset):
         row_idx, col_idx = np.nonzero(valid)
         encoded[row_idx, indices[valid], col_idx] = 1.0
         return torch.from_numpy(encoded)
+
+    def _store_signal(self, prepared: torch.Tensor) -> torch.Tensor:
+        """Round a prepared signal (row or block) to the resident dtype.
+
+        A no-op at the default ``float32`` -- the very same tensor comes back,
+        so the default path is untouched.
+        """
+        if self.signal_dtype == "float32":
+            return prepared
+        return torch.from_numpy(prepared.numpy().astype(self._signal_store_dtype))
+
+    def _signal_to_float32(self, signal: torch.Tensor) -> torch.Tensor:
+        """Widen one stored signal row to float32 (no-op when already fp32)."""
+        if signal.dtype == torch.float32:
+            return signal
+        return torch.from_numpy(signal.numpy().astype(np.float32))
 
     def _prepare_signals_block(
         self,
@@ -2642,6 +2699,7 @@ class LeechDataset(Dataset):
             signal_tensor = self._signals_tensor[index]
         else:
             signal_tensor = self._signals[index]
+        signal_tensor = self._signal_to_float32(signal_tensor)
 
         if self._effective_seq_encoding == "signal_kmer":
             # Compute one-hot kmer encoding on the fly from the compact
@@ -2777,7 +2835,9 @@ class LeechDataset(Dataset):
         rows = np.asarray(indices, dtype=np.int64)
         # A gather copies, so nothing below aliases the stored tensors and
         # augmentation needs no clone.
-        signal = _gather_rows(self._signals_tensor, rows)
+        # Cast to fp32 right here, before time-stretch / augmentation read it:
+        # a resident fp16 tensor (#448) must never reach arithmetic as fp16.
+        signal = _gather_rows(self._signals_tensor, rows, np.dtype(np.float32))
 
         seq_to_sig = (
             self._seq_to_sig_tensor.numpy()[rows] if self._seq_to_sig_tensor is not None else None
