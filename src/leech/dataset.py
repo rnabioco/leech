@@ -2126,7 +2126,7 @@ class LeechDataset(Dataset):
         A no-op at the default ``float32`` -- the very same tensor comes back,
         so the default path is untouched.
         """
-        if prepared.dtype == self._signal_store_dtype:
+        if self.signal_dtype == "float32":
             return prepared
         return torch.from_numpy(prepared.numpy().astype(self._signal_store_dtype))
 
