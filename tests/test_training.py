@@ -223,6 +223,67 @@ class TestTrainer:
         assert "best_epoch" in summary
         assert "final_train_loss" in summary
 
+    def _patience_warnings(self, caplog):
+        return [
+            r
+            for r in caplog.records
+            if r.levelname == "WARNING" and "early stopping cannot trigger" in r.getMessage()
+        ]
+
+    def _make_trainer(self, sample_model, sample_dataloader):
+        return Trainer(
+            model=sample_model,
+            model_type="ConvLSTMDwell",
+            train_loader=sample_dataloader,
+            val_loader=sample_dataloader,
+            device="cpu",
+        )
+
+    def test_warns_once_when_patience_cannot_trigger(self, sample_model, sample_dataloader, caplog):
+        caplog.set_level("WARNING", logger="leech.training")
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.train(epochs=2, early_stopping_patience=5)
+        warns = self._patience_warnings(caplog)
+        assert len(warns) == 1
+        assert "early_stopping_patience=5" in warns[0].getMessage()
+
+    def test_no_patience_warning_when_patience_zero(self, sample_model, sample_dataloader, caplog):
+        caplog.set_level("WARNING", logger="leech.training")
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.train(epochs=2, early_stopping_patience=0)
+        assert self._patience_warnings(caplog) == []
+
+    def test_no_patience_warning_when_patience_can_trigger(
+        self, sample_model, sample_dataloader, caplog
+    ):
+        caplog.set_level("WARNING", logger="leech.training")
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.train(epochs=3, early_stopping_patience=2)
+        assert self._patience_warnings(caplog) == []
+
+    def test_patience_warning_compares_against_epochs_remaining_on_resume(
+        self, sample_model, sample_dataloader, caplog
+    ):
+        caplog.set_level("WARNING", logger="leech.training")
+        # Resumed after epoch 2 of 4: only 2 epochs remain, so patience 3
+        # (< total epochs 4) still cannot fire.
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.start_epoch = 3
+        trainer.train(epochs=4, early_stopping_patience=3)
+        assert len(self._patience_warnings(caplog)) == 1
+
+        caplog.clear()
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.start_epoch = 3
+        trainer.train(epochs=4, early_stopping_patience=2)
+        assert len(self._patience_warnings(caplog)) == 1  # 2 >= 2 remaining
+
+        caplog.clear()
+        trainer = self._make_trainer(sample_model, sample_dataloader)
+        trainer.start_epoch = 2
+        trainer.train(epochs=4, early_stopping_patience=2)
+        assert self._patience_warnings(caplog) == []  # 3 remain
+
     def test_best_model_tracking(self, sample_model, sample_dataloader, tmp_path):
         """Test that best model is tracked correctly."""
         trainer = Trainer(
