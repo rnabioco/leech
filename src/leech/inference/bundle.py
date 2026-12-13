@@ -45,6 +45,7 @@ from leech.io.bam_reader import (
     raise_if_strand_excluded_everything,
 )
 from leech.io.motif_search import get_motif_searcher
+from leech.io.orientation import orient_alignment, output_bam_header, predict_motif_mode
 from leech.io.pod5_reader import POD5Reader
 from leech.io.reference import (
     raise_if_no_reference_resolved,
@@ -300,6 +301,11 @@ def run_bundle_inference(
         # embed the table as bytes instead and never need this fallback.
         base_dir=bundle_path.parent,
     )
+    # Strand policy is the model's (issue #514 S8b): a "both" model sees
+    # reverse-strand alignments, oriented into read order on every extraction
+    # path; a "forward" one (and every checkpoint predating S8) never does.
+    include_reverse = spec.strand_policy == "both"
+    logger.info(f"Strand policy (from the model): {spec.strand_policy}")
     signal_len = spec.signal_len
     kmer_len = spec.kmer_len
     dwell_offset = spec.dwell_offset
@@ -407,7 +413,11 @@ def run_bundle_inference(
 
     # Load reference sequences for reference-anchored mode and/or reference-based motif search
     reference_sequences = None
-    if anchor == "reference" or motif is not None:
+    # Under strand_policy "both" (genome-scale DNA) nothing is loaded whole:
+    # motif search runs on the oriented extraction sequence, and a read without
+    # an MD tag is resolved from the indexed FASTA one slice at a time (#514).
+    lazy_reference_fasta = reference_fasta if include_reverse else None
+    if (anchor == "reference" or motif is not None) and not include_reverse:
         from leech.io import get_reference_sequences
 
         reference_sequences = get_reference_sequences(bam_path, reference_fasta)
@@ -415,7 +425,7 @@ def run_bundle_inference(
 
     # Create motif searcher (reference-based when reference_sequences available)
     motif_searcher = get_motif_searcher(
-        mode="fasta" if reference_sequences else "bam",
+        mode=predict_motif_mode(reference_sequences, spec.strand_policy),
         reference_sequences=reference_sequences,
         skip_indels=spec.skip_motif_indels,
         anchor=anchor,
@@ -429,7 +439,9 @@ def run_bundle_inference(
     # Open BAM for header only
     bam_in = pysam.AlignmentFile(str(bam_path), "rb")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    bam_out = pysam.AlignmentFile(str(output_path), "wb", template=bam_in)
+    bam_out = pysam.AlignmentFile(
+        str(output_path), "wb", header=output_bam_header(bam_in, spec.strand_policy)
+    )
     bam_in.close()
 
     # Determine feature requirements (needs_features for vmap detection too)
@@ -674,6 +686,8 @@ def run_bundle_inference(
             wide_features=wide_features,
             requires_features=needs_features,
             signal_in_channels=bundle_signal_in_channels,
+            strand_policy=spec.strand_policy,
+            reference_fasta=lazy_reference_fasta,
         )
 
     with Progress() as progress:
@@ -693,7 +707,11 @@ def run_bundle_inference(
             logger.info("Rust bundle inference: serial mega-batches")
 
             for aln_batch in iter_bam_batches(
-                bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
+                bam_path,
+                batch_size=read_batch_size,
+                min_mapq=min_mapq,
+                stats=bam_drops,
+                include_reverse=include_reverse,
             ):
                 read_probs.clear()
 
@@ -704,6 +722,7 @@ def run_bundle_inference(
                     motif_searcher=motif_searcher,
                     anchor=anchor,
                     reference_sequences=reference_sequences,
+                    reference_fasta=lazy_reference_fasta,
                     max_positions_per_read=positions_per_read,
                 )
                 rs_read_ids = rs_meta[0]
@@ -836,7 +855,11 @@ def run_bundle_inference(
 
             with mp.Pool(processes=num_workers) as pool:
                 for aln_batch in iter_bam_batches(
-                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
+                    bam_path,
+                    batch_size=read_batch_size,
+                    min_mapq=min_mapq,
+                    stats=bam_drops,
+                    include_reverse=include_reverse,
                 ):
                     read_probs.clear()
 
@@ -947,7 +970,11 @@ def run_bundle_inference(
 
         with POD5Reader(pod5_path) as pod5_reader:
             for aln_batch in iter_bam_batches(
-                bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
+                bam_path,
+                batch_size=read_batch_size,
+                min_mapq=min_mapq,
+                stats=bam_drops,
+                include_reverse=include_reverse,
             ):
                 # Preload POD5 signals for this mega-batch
                 batch_rids = [
@@ -979,9 +1006,13 @@ def run_bundle_inference(
                         cigar_tuples = None
                         if bundle_signal_config.anchor == "reference":
                             ref_seq, _ref_source = resolve_alignment_reference(
-                                aln, reference_sequences
+                                aln, reference_sequences, lazy_reference_fasta
                             )
                             cigar_tuples = aln.cigartuples
+                        # Read order for a reverse-strand alignment (#514 S8b).
+                        read_seq, cigar_tuples, ref_seq, _ = orient_alignment(
+                            read_seq, cigar_tuples, ref_seq, aln.is_reverse
+                        )
 
                         leech_read = build_leech_read(
                             read_id=read_id,

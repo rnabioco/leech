@@ -126,6 +126,9 @@ def _propagate_prepare_config(input_paths: list[Path], output_dir: Path) -> None
         # identity leak this field exists to close -- not at prepare time,
         # but here, one step later.
         "mask_seq_side",
+        # Which alignments each corpus used (issue #514 S8). Arrays mean the same
+        # either way, but the merged sidecar carries one policy into the model.
+        "strand_policy",
     ]
     first = configs[0]
     for i, cfg in enumerate(configs[1:], start=1):

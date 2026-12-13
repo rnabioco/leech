@@ -32,6 +32,7 @@ from leech.constants import (
     DEFAULT_SEQ_ENCODING_FALLBACK,
 )
 from leech.features import encode_signal_kmer, encode_signal_kmer_batch, sequence_to_int
+from leech.io.orientation import orient_alignment
 from leech.io.reference import resolve_alignment_reference
 from leech.model_loading import load_model_from_checkpoint, resolve_dwell_template_path
 from leech.models import requires_features as _requires_features
@@ -102,13 +103,14 @@ def _write_multisite_tags(
     was discarded; these array tags carry *every* site, parallel and in
     ascending position order:
 
-    - ``sp:B:i`` -- focus-base index of each site (same coordinate system as
-      the binary path's ``MP``)
+    - ``lp:B:i`` -- focus-base index of each site (same coordinate system as
+      the binary path's ``MP``). Was ``sp`` before issue #514 S8b, which
+      collides with dorado's split-read ``sp`` tag.
     - ``sa:Z`` -- comma-joined call per site (``unc`` where the site failed
       the thresholds)
     - ``sc:B:C`` (compact) or ``sc:B:f`` (raw) -- winning-class probability
     """
-    aln.set_tag("sp", array.array("i", [int(p) for p in positions]))
+    aln.set_tag("lp", array.array("i", [int(p) for p in positions]))
     aln.set_tag("sa", ",".join(labels))
     if raw:
         aln.set_tag("sc", array.array("f", confs))
@@ -373,6 +375,12 @@ class InferenceSpec:
     #: the model's own training-time value (issue #514, S2). A CLI flag can
     #: only contradict it, and is then refused.
     reverse_signal: bool
+
+    #: Which alignments the model was trained on (issue #514, S8b): ``forward``
+    #: (reverse-strand alignments excluded) or ``both`` (oriented into read
+    #: order). The model's own record; a checkpoint without one is ``forward``.
+    #: Predict applies it -- there is no CLI flag to contradict it with.
+    strand_policy: str
 
     # Output representation
     is_multiclass: bool
@@ -645,6 +653,7 @@ class InferenceSpec:
             refine_kmer_center_idx=int(config.get("refine_kmer_center_idx", -1)),
             kmer_table_sha256=config.get("kmer_table_sha256"),
             reverse_signal=reverse_signal,
+            strand_policy=_resolve_strand_policy(config, anchor),
             is_multiclass=num_out > 1,
             num_out=num_out,
             label_map=label_map,
@@ -653,6 +662,23 @@ class InferenceSpec:
             dwell_template_table=resolved_dwell_template_table,
             base_dir=base_dir,
         )
+
+
+def _resolve_strand_policy(config: Mapping, anchor: str) -> str:
+    """The model's ``strand_policy`` (``forward`` when unrecorded), validated."""
+    from leech.io.orientation import STRAND_POLICIES
+
+    policy = config.get("strand_policy") or "forward"
+    if policy not in STRAND_POLICIES:
+        raise ValueError(
+            f"model config records strand_policy={policy!r}; expected one of {STRAND_POLICIES}"
+        )
+    if policy == "both" and anchor != "reference":
+        raise ValueError(
+            "model was trained with strand_policy 'both', which needs anchor=reference; "
+            f"this run resolved anchor={anchor!r}"
+        )
+    return policy
 
 
 @dataclass(frozen=True)
@@ -1365,7 +1391,11 @@ def _write_mega_batch_predictions(
                 positions_list = [int(p[0]) for p in preds]
                 ml_scores = [int(min(255, max(0, round(p[1] * 255)))) for p in preds]
                 aln.set_tag("MP", array.array("i", positions_list))
-                aln.set_tag("ML", array.array("B", ml_scores))
+                # `lm`, not `ML`: a lone ML without its MM is not a valid SAM
+                # modified-base record, and tools that read ML (modkit,
+                # samtools) misparse or reject it (issue #514 S8b). Standard
+                # MM/ML is written only when a model declares a mod code (S13).
+                aln.set_tag("lm", array.array("B", ml_scores))
                 n_preds += 1
             bam_out.write(aln)
     return n_preds
@@ -1961,6 +1991,7 @@ def collect_bam_metadata_for_rust(
     anchor: str,
     reference_sequences: dict[str, str] | None,
     max_positions_per_read: int | None = None,
+    reference_fasta: Path | None = None,
 ) -> tuple[
     list[str],
     list[str],
@@ -1987,6 +2018,8 @@ def collect_bam_metadata_for_rust(
         anchor: "reference" or "basecall".
         reference_sequences: Per-reference sequence dict; required for
             ``anchor == "reference"``.
+        reference_fasta: Indexed FASTA sliced per read when
+            ``reference_sequences`` is not loaded (genome scale, issue #514).
         max_positions_per_read: Cap on motif positions emitted per read,
             lowest position first. ``None`` keeps every site.
 
@@ -2030,13 +2063,21 @@ def collect_bam_metadata_for_rust(
             cigar_list: list[tuple[int, int]] = []
             if anchor == "reference":
                 cigar_list = list(aln.cigartuples) if aln.cigartuples else []
-                ref_seq, _ref_source = resolve_alignment_reference(aln, reference_sequences)
+                ref_seq, _ref_source = resolve_alignment_reference(
+                    aln, reference_sequences, reference_fasta
+                )
+            # Read order for a reverse-strand alignment (issue #514 S8b): the
+            # Rust call takes these as given, exactly as the Python paths do.
+            read_seq, oriented_cigar, ref_seq, _ = orient_alignment(
+                aln.query_sequence, cigar_list or None, ref_seq, aln.is_reverse
+            )
+            cigar_list = oriented_cigar or []
 
             matches = motif_searcher.find_motif_positions(
                 aln.query_name,
                 extraction_sequence(
                     anchor=anchor,
-                    basecall=aln.query_sequence,
+                    basecall=read_seq,
                     reference_sequence=ref_seq,
                     cigar_tuples=cigar_list or None,
                 ),
@@ -2053,7 +2094,7 @@ def collect_bam_metadata_for_rust(
                 positions = sorted(positions)[:max_positions_per_read]
 
             rs_rids.append(aln.query_name)
-            rs_seqs.append(aln.query_sequence)
+            rs_seqs.append(read_seq)
             rs_strides.append(mt.stride)
             # Zero-copy uint8 view (moves are 0/1, same bit pattern as int8) --
             # the Rust entry point borrows this array's buffer directly
