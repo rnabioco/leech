@@ -76,7 +76,7 @@ def _save_scores(
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, **arrays)
+    np.savez_compressed(path, **arrays)  # ty: ignore[invalid-argument-type]  # **arrays splat matched against np.savez_compressed's allow_pickle parameter
     logger.info(f"Wrote {len(probs)} per-chunk scores to {path}")
 
 

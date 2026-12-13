@@ -310,8 +310,8 @@ def load_dwell_template_table(table_path: Path) -> DwellTemplate:
     n_aa = len(aa_list)
     aa_to_idx = {aa: i for i, aa in enumerate(aa_list)}
 
-    min_pos = int(df["position"].min())
-    max_pos = int(df["position"].max())
+    min_pos = int(df["position"].min())  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
+    max_pos = int(df["position"].max())  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
 
     # Grand mean dwell at each position (fallback for missing entries)
     grand_mean = dict(df.group_by("position").agg(pl.col("dwell_mean").mean()).iter_rows())
@@ -551,7 +551,7 @@ class _TensorFill:
         if not self._pending:
             return
         rows = len(self._pending)
-        torch.stack(self._pending, out=self._tensor[self._n : self._n + rows])
+        torch.stack(self._pending, out=self._tensor[self._n : self._n + rows])  # ty: ignore[not-subscriptable]  # tensor is allocated before this branch is reachable
         self._n += rows
         self._pending.clear()
 
@@ -2589,7 +2589,7 @@ class LeechDataset(Dataset):
 
         for _ in range(self._time_mask_count):
             width = torch.randint(1, self._time_mask_bases + 1, (1,)).item()
-            start = torch.randint(0, max(1, kmer_len - width + 1), (1,)).item()
+            start = torch.randint(0, max(1, kmer_len - width + 1), (1,)).item()  # ty: ignore[no-matching-overload]  # torch.randint stub lacks the (low, high, size) overload
             end = min(start + width, kmer_len)
 
             # Mask features (base-level)
@@ -2708,7 +2708,7 @@ class LeechDataset(Dataset):
             # run is ~60 GB; we keep memory bounded by deferring.
             if self._seq_ints_tensor is not None:
                 seq_ints = self._seq_ints_tensor[index].numpy()
-                seq_to_sig = self._seq_to_sig_tensor[index].numpy()
+                seq_to_sig = self._seq_to_sig_tensor[index].numpy()  # ty: ignore[not-subscriptable]  # tensor is allocated before this branch is reachable
             else:
                 seq_ints = self._seq_ints[index]
                 seq_to_sig = self._seq_to_sig[index]
@@ -2837,13 +2837,13 @@ class LeechDataset(Dataset):
         # augmentation needs no clone.
         # Cast to fp32 right here, before time-stretch / augmentation read it:
         # a resident fp16 tensor (#448) must never reach arithmetic as fp16.
-        signal = _gather_rows(self._signals_tensor, rows, np.dtype(np.float32))
+        signal = _gather_rows(self._signals_tensor, rows, np.dtype(np.float32))  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
 
         seq_to_sig = (
             self._seq_to_sig_tensor.numpy()[rows] if self._seq_to_sig_tensor is not None else None
         )
         features = (
-            _gather_rows(self._features_tensor, rows) if self._needs_features else torch.empty(0)
+            _gather_rows(self._features_tensor, rows) if self._needs_features else torch.empty(0)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         )
 
         # 1. Time-stretch (geometric): resamples signal, rescales the
@@ -2865,11 +2865,14 @@ class LeechDataset(Dataset):
             seq_ints = self._seq_ints_tensor.numpy()[rows]
             sequence = torch.from_numpy(
                 encode_signal_kmer_batch(
-                    seq_ints, seq_to_sig, self.signal_len, self.signal_kmer_context
+                    seq_ints,
+                    seq_to_sig,  # ty: ignore[invalid-argument-type]  # Optional narrowed by earlier validation
+                    self.signal_len,
+                    self.signal_kmer_context,
                 )
             )
         else:
-            sequence = _gather_rows(self._encoded_seqs_tensor, rows)
+            sequence = _gather_rows(self._encoded_seqs_tensor, rows)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
 
         # 2. Signal jitter + scale (amplitude).
         if self.augmentation is not None:
@@ -2881,16 +2884,16 @@ class LeechDataset(Dataset):
         result: dict[str, torch.Tensor] = {
             "signal": signal,
             "sequence": sequence,
-            "label": _gather_rows(self._labels_tensor, rows),
+            "label": _gather_rows(self._labels_tensor, rows),  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         }
         if self._needs_features:
             result["features"] = features
         if self._has_confound:
-            result["confound_label"] = _gather_rows(self._confound_labels_tensor, rows)
+            result["confound_label"] = _gather_rows(self._confound_labels_tensor, rows)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         if self._cl_regression:
-            result["cl_target"] = _gather_rows(self._cl_targets_tensor, rows)
+            result["cl_target"] = _gather_rows(self._cl_targets_tensor, rows)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         if self._has_noise_rates:
-            result["noise_rate"] = _gather_rows(self._noise_rates_tensor, rows)
+            result["noise_rate"] = _gather_rows(self._noise_rates_tensor, rows)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         return result
 
     def _apply_time_stretch(

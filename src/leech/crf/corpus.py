@@ -327,7 +327,7 @@ def build_corpus(
         "target_len": int(len(targets[0])) if n else 0,
         "state_len": state_len,
     }
-    np.savez(out.with_name(out.name + "_meta.npz"), **meta)
+    np.savez(out.with_name(out.name + "_meta.npz"), **meta)  # ty: ignore[invalid-argument-type]  # **arrays splat matched against np.savez's allow_pickle parameter
     logger.info("wrote %s (%d x %d) and %s_meta.npz", x_path, n, chunk, out)
     return x_path
 

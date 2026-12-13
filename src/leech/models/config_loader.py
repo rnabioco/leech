@@ -251,7 +251,7 @@ def _build_graph_class(name: str, doc: dict, fixed: dict, docstring: str) -> typ
         if missing:
             raise ValueError(f"build_order for {name} omits node(s): {missing}")
         layers = {
-            node_name: leech_nn.from_dict(
+            node_name: leech_nn.from_dict(  # ty: ignore[missing-attribute]  # leech_nn is leech.models.nn, loaded lazily; ty resolves torch.nn
                 {
                     "type": by_name[node_name]["layer"],
                     **resolve(by_name[node_name].get("args", {}), env),
@@ -271,7 +271,7 @@ def _build_graph_class(name: str, doc: dict, fixed: dict, docstring: str) -> typ
         ]
         attrs = {k: env[k] for k in doc.get("params", {})}
         attrs.update({k: env[k] for k in doc.get("expose", [])})
-        leech_nn.Graph.__init__(
+        leech_nn.Graph.__init__(  # ty: ignore[missing-attribute]  # leech_nn is leech.models.nn, loaded lazily; ty resolves torch.nn
             self,
             nodes=nodes,
             inputs=doc.get("inputs", ["signal", "sequence", "features"]),
@@ -287,7 +287,7 @@ def _build_graph_class(name: str, doc: dict, fixed: dict, docstring: str) -> typ
         "__signature__": _signature(doc, fixed),
         "_leech_config": (doc, fixed),
     }
-    return type(name, (leech_nn.Graph,), namespace)
+    return type(name, (leech_nn.Graph,), namespace)  # ty: ignore[missing-attribute]  # leech_nn is leech.models.nn, loaded lazily; ty resolves torch.nn
 
 
 @cache

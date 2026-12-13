@@ -515,7 +515,7 @@ def prepare(
 
     ctx = click.get_current_context()
     _explicit = lambda name: (  # noqa: E731
-        ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE
+        ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE  # ty: ignore[missing-attribute,missing-union-attribute]  # click.core.ParameterSource is not in click's stubs; get_current_context() is non-None inside a command
     )
     reverse_signal, refine_signal_map = preset_defaults(
         chemistry,

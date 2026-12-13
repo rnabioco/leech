@@ -134,7 +134,7 @@ def _build_loader_and_model(
         except Exception as e:
             logger.warning(f"torch.compile failed, falling back to eager: {e}")
 
-    wrapper = ModelInferenceWrapper(model, model_type=model_name)
+    wrapper = ModelInferenceWrapper(model, model_type=model_name)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
     return loader, model, wrapper, num_out  # ty: ignore[invalid-explicit-return]
 
 

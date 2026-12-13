@@ -347,7 +347,7 @@ def handle_prepare(
         resolved_signal_len = (
             signal_len
             if signal_len is not None
-            else default_signal_len_for_bases_context(left_bases, right_bases, rate_ceiling)
+            else default_signal_len_for_bases_context(left_bases, right_bases, rate_ceiling)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         )
         logger.info(
             f"Base-defined signal window: [-{left_bases}, +{right_bases}] bases "
@@ -386,7 +386,7 @@ def handle_prepare(
             base_justify=base_justify,
             signal_context=tuple(signal_context) if signal_context else DEFAULT_SIGNAL_CONTEXT,
             signal_context_bases=signal_context_bases,
-            **({"rate_floor": rate_floor} if rate_floor is not None else {}),
+            **({"rate_floor": rate_floor} if rate_floor is not None else {}),  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
             lookahead=lookahead,
             feature_channels=resolved_feature_channels,
             mask_seq_side=mask_seq_side,
@@ -521,7 +521,7 @@ def handle_prepare(
             refine_half_bandwidth=(
                 signal_refiner.half_bandwidth if signal_refiner is not None else 5
             ),
-            refine_kmer_center_idx=(
+            refine_kmer_center_idx=(  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
                 signal_refiner.center_idx if signal_refiner is not None else -1
             ),
             signal_refiner=signal_refiner,
@@ -537,7 +537,7 @@ def handle_prepare(
             require_query_mapping=require_query_mapping,
             focus_positions=focus_sites,
             max_chunks_per_read=max_chunks_per_read,
-            focus_seed=seed if seed is not None else DEFAULT_SEED,
+            focus_seed=seed if seed is not None else DEFAULT_SEED,  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         ),
         chunk=ChunkConfig(
             base_justify=base_justify,

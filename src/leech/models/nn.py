@@ -70,7 +70,7 @@ def from_dict(model_dict: Any, layer_types: dict[str, type] | None = None) -> An
         raise KeyError(f"Unknown layer type {type_name!r}. Known: {sorted(layer_types)}")
     typ = layer_types[type_name]
     if hasattr(typ, "from_dict"):
-        return typ.from_dict(model_dict, layer_types)
+        return typ.from_dict(model_dict, layer_types)  # ty: ignore[not-callable]  # registry entry is a layer class, not typed as callable
     if "sublayers" in model_dict:
         sublayers = model_dict["sublayers"]
         model_dict["sublayers"] = (
@@ -193,7 +193,7 @@ class BiLSTM(nn.LSTM):
     ``<attr>.weight_ih_l0`` instead of ``<attr>.lstm.weight_ih_l0``.
     """
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:  # ty: ignore[invalid-explicit-return]
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # ty: ignore[incompatible-method-override]
         out, _ = super().forward(x)
         return out
 
@@ -217,7 +217,7 @@ class CrossAttention(nn.MultiheadAttention):
     ``need_weights=False`` enables the fused SDPA kernel.
     """
 
-    def forward(  # ty: ignore[invalid-explicit-return]
+    def forward(  # ty: ignore[incompatible-method-override]
         self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor
     ) -> torch.Tensor:
         out, _ = super().forward(query, key, value, need_weights=False)

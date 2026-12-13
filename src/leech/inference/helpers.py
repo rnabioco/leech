@@ -1363,7 +1363,7 @@ def _write_mega_batch_predictions(
                             aln,
                             predicted_aa,
                             conf,
-                            class_names_str,
+                            class_names_str,  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
                             all_probs,
                             raw,
                             min_confidence,

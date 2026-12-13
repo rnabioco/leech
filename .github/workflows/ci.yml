@@ -52,8 +52,14 @@ jobs:
       - name: Run ruff lint
         run: ruff check --exclude dev/vulture_whitelist.py .
 
+      - name: Install the project environment for type checking
+        # ty needs the real dependencies (torch, numpy, pysam, leech_core) to
+        # resolve imports, which is what lets every rule run un-ignored (#290).
+        # `uv run` uses the ty version in uv.lock.
+        run: uv sync --extra rust --extra dev
+
       - name: Run type check
-        run: ty check src/leech/
+        run: uv run --no-sync ty check src/leech/
 
   rust-lint:
     name: Rust lint + test (fmt + clippy + cargo test)

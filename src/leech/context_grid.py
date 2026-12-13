@@ -97,7 +97,7 @@ def parse_context_grid(
             )
             raise ValueError(msg)
 
-    left_list = parse_values(left_contexts if left_contexts is not None else context_grid)
-    right_list = parse_values(right_contexts if right_contexts is not None else context_grid)
+    left_list = parse_values(left_contexts if left_contexts is not None else context_grid)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
+    right_list = parse_values(right_contexts if right_contexts is not None else context_grid)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
 
     return left_list, right_list

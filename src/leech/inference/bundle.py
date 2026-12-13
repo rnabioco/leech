@@ -196,7 +196,7 @@ class BundleScorer:
                         self.vmap_stacked_params, self.vmap_stacked_buffers, sig_t, seq_t, None
                     )
                 all_logits = (
-                    self.vmap_platt_a[:, None, None] * all_logits + self.vmap_platt_b[:, None, None]
+                    self.vmap_platt_a[:, None, None] * all_logits + self.vmap_platt_b[:, None, None]  # ty: ignore[not-subscriptable]  # vmap buffers are set whenever use_vmap is true
                 )
                 all_p = torch.sigmoid(all_logits).squeeze(-1).cpu().numpy()
             else:
@@ -735,7 +735,7 @@ def run_bundle_inference(
                 )
 
                 if rs_read_ids:
-                    chunks = _rs_extract_inference_chunks(
+                    chunks = _rs_extract_inference_chunks(  # ty: ignore[not-callable]  # extension function is bound when HAS_RUST is true
                         str(pod5_path),
                         read_ids=rs_read_ids,
                         sequences=rs_meta[1],

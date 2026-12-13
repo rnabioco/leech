@@ -125,8 +125,8 @@ def _maybe_compile_for_predict(
     try:
         # forward_batch() dispatches through forward_module, not model (#264).
         compiled = torch.compile(model_wrapper.model, mode=mode)
-        model_wrapper.model = compiled  # ty: ignore[invalid-assignment]
-        model_wrapper.forward_module = _PadToBatch(compiled, batch_size)  # ty: ignore[invalid-assignment]
+        model_wrapper.model = compiled
+        model_wrapper.forward_module = _PadToBatch(compiled, batch_size)
         logger.info(f"torch.compile enabled (mode={mode}, pad_to={batch_size})")
         return True
     except Exception as e:

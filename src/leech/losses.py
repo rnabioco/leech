@@ -19,7 +19,7 @@ class GradientReversalFunction(Function):
         return x.clone()
 
     @staticmethod
-    def backward(ctx, grad_output: torch.Tensor) -> tuple[torch.Tensor, None]:  # type: ignore[override]
+    def backward(ctx, grad_output: torch.Tensor) -> tuple[torch.Tensor, None]:  # type: ignore[override]  # ty: ignore[incompatible-method-override]  # autograd.Function.backward takes *grad_outputs; ctx is untyped
         return -ctx.lambda_ * grad_output, None
 
 
