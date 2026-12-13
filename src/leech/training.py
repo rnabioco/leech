@@ -1858,6 +1858,17 @@ class Trainer:
             barrier(self.dist)
             return self.history
 
+        # Early stopping needs `patience` non-improving epochs *within this
+        # run*; on resume only the epochs after the resumed one remain.
+        # Patience 0 is "deliberately disabled", never warned about.
+        if early_stopping_patience > 0 and early_stopping_patience >= total_epochs:
+            if self._is_main:
+                logger.warning(
+                    f"early_stopping_patience={early_stopping_patience} >= "
+                    f"{'epochs' if self.start_epoch == 1 else 'epochs remaining'}="
+                    f"{total_epochs}: early stopping cannot trigger in this run."
+                )
+
         # Create progress bars
         with Progress(
             SpinnerColumn(),
