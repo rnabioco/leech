@@ -226,6 +226,7 @@ class PrepareConfig:
             kmer_table_sha256 = compute_kmer_table_sha256(self.signal.kmer_table_path)
 
         from leech.contract import refine_frame_record
+        from leech.deployment import resolve_molecule, resolve_sample_rates
 
         _feat_start, _feat_end, _feat_width = self.chunk.resolved_feature_window()
 
@@ -245,6 +246,12 @@ class PrepareConfig:
             ),
             "max_chunks_per_read": self.motif.max_chunks_per_read,
             "chemistry_verification": self.chemistry_verification,
+            # The deployment contract's data facts (issue #514 S14), resolved
+            # here once so a model carries them without re-reading the POD5:
+            # the molecule (from the chemistry, or the run metadata under
+            # `custom`; None = unknown) and the run info's sample rates.
+            "molecule": resolve_molecule(self.chemistry, self.chemistry_verification),
+            "sample_rates": resolve_sample_rates(self.chemistry_verification),
             "basecaller": self.basecaller,
             "reverse_signal": self.signal.reverse_signal,
             "signal_norm": self.signal.norm_method,

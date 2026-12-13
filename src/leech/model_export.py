@@ -238,11 +238,22 @@ def export_single_model_onnx(
         )
 
     max_diff = verify_onnx(output_path, model, example, input_names=names) if verify else None
+    # The deployment contract (issue #514 S14), from the checkpoint's own
+    # recorded config: `preprocessing` holds only keys escapepod's
+    # `waveform_model.preprocessing` accepts, so a bundle builder copies it
+    # verbatim; names and hashes ride beside it in `provenance`.
+    from leech.deployment import deployment_preprocessing, deployment_provenance
+
     meta = contract(
         specs,
         [describe_output(contract_config, num_out)],
         opset=opset,
-        extra={"model_name": config.get("model_name"), "leech_config": config},
+        extra={
+            "model_name": config.get("model_name"),
+            "preprocessing": deployment_preprocessing(config),
+            "provenance": deployment_provenance(config),
+            "leech_config": config,
+        },
     )
     if max_diff is not None:
         meta["verification"] = {

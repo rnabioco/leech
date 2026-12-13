@@ -281,6 +281,14 @@ def run_bundle_inference(
     comparison_type = metadata["comparison_type"]
     is_torchscript = metadata.get("torchscript", False)
 
+    # The deployment contract (issue #514 S14): the stored block must agree
+    # with the bundle's own config, and the model's molecule and sample rate
+    # with this POD5's run info. A bundle predating S14 is legacy, unverified.
+    from leech.deployment import check_deployment_against_data, check_recorded_preprocessing
+
+    check_recorded_preprocessing(metadata.get("preprocessing"), config, source=str(bundle_path))
+    check_deployment_against_data(config, pod5_path)
+
     model_type = config.get("model_name", metadata.get("architecture", ""))
     spec = InferenceSpec.from_config(
         config,

@@ -457,6 +457,13 @@ def run_inference(
 
     check_basecaller_provenance(config.get("basecaller"), bam_path, strict=strict_provenance)
 
+    # The model's declared molecule and sample rate vs this POD5's run info
+    # (issue #514 S14); a model recording neither is legacy, unverified.
+    from leech.deployment import check_deployment_against_data
+
+    if pod5_path is not None:
+        check_deployment_against_data(config, pod5_path)
+
     # Determine if this is a Remora model or a leech model
     is_remora = config.get("is_remora", False)
 

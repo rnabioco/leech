@@ -140,8 +140,25 @@ def _propagate_prepare_config(input_paths: list[Path], output_dir: Path) -> None
                     f"Using values from first input."
                 )
 
+    # The deployment contract's data facts (issue #514 S14). A molecule
+    # disagreement raises: a DNA corpus and an RNA one cannot be one model's
+    # inputs. Sample rates are unioned rather than taken from input 0, so a
+    # mixed-rate corpus cannot declare one rate it was only partly cut at.
+    from leech.deployment import config_molecule, config_sample_rates
+
+    molecules = {config_molecule(cfg) for cfg in contract_inputs}
+    if len(molecules - {None}) > 1:
+        raise ValueError(
+            f"prepare_config.json mismatch on 'molecule': the inputs were prepared from "
+            f"{sorted(m for m in molecules if m is not None)} -- one model cannot be trained "
+            "on both. Merge corpora of one molecule."
+        )
+    merged_rates = sorted({r for cfg in configs for r in config_sample_rates(cfg)})
+
     output_dir.mkdir(parents=True, exist_ok=True)
     first = dict(first)
+    if any("sample_rates" in cfg or "chemistry_verification" in cfg for cfg in configs):
+        first["sample_rates"] = merged_rates
     if merged_divergence is not None:
         first["label_divergence"] = merged_divergence
     with open(output_dir / "prepare_config.json", "w") as f:
