@@ -217,6 +217,27 @@ data.command_order = ("prepare", "merge")
     ),
 )
 @click.option(
+    "--focus-positions",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help=(
+        "BED (optionally .gz) of sites a chunk may be centred on: chrom, 0-based start, "
+        "end, and optionally name, score, strand (+, - or .; absent = either). A read "
+        "uses a site only on its own strand. With --motif the sites filter the motif's "
+        "focus bases; without it they are the focus bases. Needs --anchor reference."
+    ),
+)
+@click.option(
+    "--max-chunks-per-read",
+    type=int,
+    default=None,
+    help=(
+        "At most this many chunks per read, chosen deterministically from --seed and the "
+        "read id (so a long read cannot dominate the corpus). 0 = no cap. Default: 15 for "
+        "--chemistry dna-r10, no cap otherwise."
+    ),
+)
+@click.option(
     "--no-reverse-signal",
     is_flag=True,
     default=False,
@@ -438,6 +459,8 @@ def prepare(
     feature_end,
     chemistry,
     strand,
+    focus_positions,
+    max_chunks_per_read,
     min_samples_per_base,
     max_samples_per_base,
     no_reverse_signal,
@@ -530,6 +553,8 @@ def prepare(
         reverse_signal=reverse_signal,
         chemistry=chemistry,
         strand=strand,
+        focus_positions=focus_positions,
+        max_chunks_per_read=max_chunks_per_read,
         min_samples_per_base=min_samples_per_base,
         max_samples_per_base=max_samples_per_base,
         anchor=anchor,

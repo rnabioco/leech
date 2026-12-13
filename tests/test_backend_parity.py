@@ -611,6 +611,41 @@ class TestDnaBackendParity:
         assert "-" in set(py["strands"].tolist()), "no minus-strand chunk reached the comparison"
         _assert_npz_parity(py, rs)
 
+    def test_focus_positions_and_cap(self, _rust_available, tmp_path):
+        """``--focus-positions`` and ``--max-chunks-per-read`` (issue #514, S9).
+
+        Both are applied in ``find_focus_bases``, which both backends call; this
+        pins that neither backend reaches focus bases another way. Sites are the
+        genomic positions of every other uncapped chunk, on its own strand, and
+        the cap is small enough to bind on most reads.
+        """
+        from leech.io.focus_positions import FocusPositions
+
+        base = _dna_config(anchor="reference", table=False)
+        (tmp_path / "full").mkdir()
+        (tmp_path / "sel").mkdir()
+        full, _ = _run_both_backends(base, tmp_path / "full", bam=CAN_BAM)
+        sites: dict[tuple[str, str], list[int]] = {}
+        contigs = full["reference_names"]
+        for i in range(0, len(full["ref_positions"]), 2):
+            key = (str(contigs[i]), str(full["strands"][i]))
+            sites.setdefault(key, []).append(int(full["ref_positions"][i]))
+        base.motif.focus_positions = FocusPositions(
+            sites={k: np.unique(np.asarray(v, dtype=np.int64)) for k, v in sites.items()}
+        )
+        base.motif.max_chunks_per_read = 3
+        base.motif.focus_seed = 7
+        py, rs = _run_both_backends(base, tmp_path / "sel", bam=CAN_BAM)
+        _assert_npz_parity(py, rs)
+        assert 0 < len(py["read_ids"]) < len(full["read_ids"]) // 2 + 1
+        _, per_read = np.unique(py["read_ids"], return_counts=True)
+        assert per_read.max() <= 3
+        assert "-" in set(py["strands"].tolist())
+        for contig, strand, pos in zip(
+            py["reference_names"], py["strands"], py["ref_positions"], strict=True
+        ):
+            assert int(pos) in set(sites[(str(contig), str(strand))])
+
 
 class TestRefineFalseWithRefinerIsRefused:
     """Issue #265: ``refine_signal_map=False`` with a ``signal_refiner``

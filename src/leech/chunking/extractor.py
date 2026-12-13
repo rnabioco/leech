@@ -21,6 +21,12 @@ from leech.constants import (
     DEFAULT_SIGNAL_CONTEXT,
     DEFAULT_SIGNAL_KMER_CONTEXT,
 )
+from leech.io.focus_positions import (
+    ReadCoords,
+    focus_index_to_genomic,
+    genomic_to_focus_index,
+    sample_focus,
+)
 from leech.io.motif_search import MotifMatch, MotifSearcher
 
 if TYPE_CHECKING:
@@ -809,6 +815,7 @@ def find_focus_bases(
     motif_config: MotifConfig,
     motif_searcher: MotifSearcher | None,
     kmer_context: int = DEFAULT_KMER_CONTEXT,
+    coords: ReadCoords | None = None,
 ) -> list[MotifMatch]:
     """Which bases of a read contribute chunks.
 
@@ -831,6 +838,15 @@ def find_focus_bases(
         motif_searcher: Searcher strategy; required when a motif is set.
         kmer_context: Bases of k-mer context on each side; the all-bases
             fallback skips this many bases at each edge (issues #151, #288).
+        coords: Where the read aligned (contig, span, strand). Required when
+            ``motif_config.focus_positions`` is set, which works in genomic
+            coordinates (issue #514 S9).
+
+    ``motif_config.focus_positions`` and ``motif_config.max_chunks_per_read``
+    are applied here, after the motif/all-bases rule, so the two backends
+    cannot disagree about them either: sites restrict (or, with no motif,
+    define) the focus bases on the read's own strand, then the cap draws a
+    deterministic subset keyed by ``focus_seed`` and the read id.
 
     Returns:
         One :class:`~leech.io.motif_search.MotifMatch` per focus base, with
@@ -842,26 +858,51 @@ def find_focus_bases(
         carries the ``MotifMatch`` defaults (``junction_indel=0``,
         ``junction_mapped=False``).
     """
+    sites = getattr(motif_config, "focus_positions", None)
+    if sites is not None and coords is None:
+        raise ValueError("focus_positions needs the read's alignment coordinates")
+
     if motif_config.motif is None:
-        # No motif: every base, minus the edges that cannot hold a k-mer.
-        return [
-            MotifMatch(pos)
-            for pos in range(kmer_context, max(kmer_context, len(sequence) - kmer_context))
+        if sites is not None:
+            # Sites are the focus bases. They pad like any other focus base;
+            # only a base with no signal boundaries is dropped, by the caller.
+            assert coords is not None
+            focus = [
+                MotifMatch(genomic_to_focus_index(int(p), coords))
+                for p in sites.positions_in(coords)
+            ]
+            focus.sort(key=lambda m: m.position)
+        else:
+            # No motif: every base, minus the edges that cannot hold a k-mer.
+            focus = [
+                MotifMatch(pos)
+                for pos in range(kmer_context, max(kmer_context, len(sequence) - kmer_context))
+            ]
+    else:
+        if motif_searcher is None:
+            raise ValueError("motif_searcher required when motif is provided")
+
+        matches = motif_searcher.find_motif_positions(
+            read_id=read_id,
+            sequence=sequence,
+            alignment=alignment,
+            motif=motif_config.motif,
+        )
+        focus = [
+            MotifMatch(m.position + motif_config.motif_offset, m.junction_indel, m.junction_mapped)
+            for m in matches
         ]
+        if sites is not None:
+            assert coords is not None
+            wanted = {int(p) for p in sites.positions_in(coords)}
+            focus = [m for m in focus if focus_index_to_genomic(m.position, coords) in wanted]
 
-    if motif_searcher is None:
-        raise ValueError("motif_searcher required when motif is provided")
-
-    matches = motif_searcher.find_motif_positions(
-        read_id=read_id,
-        sequence=sequence,
-        alignment=alignment,
-        motif=motif_config.motif,
+    return sample_focus(
+        focus,
+        getattr(motif_config, "max_chunks_per_read", None),
+        getattr(motif_config, "focus_seed", 0),
+        read_id,
     )
-    return [
-        MotifMatch(m.position + motif_config.motif_offset, m.junction_indel, m.junction_mapped)
-        for m in matches
-    ]
 
 
 def extract_training_chunks(
@@ -923,6 +964,12 @@ def extract_training_chunks(
             motif_config=motif_config,
             motif_searcher=motif_searcher,
             kmer_context=chunk_config.kmer_context,
+            coords=ReadCoords(
+                leech_read.metadata.get("reference_name"),
+                leech_read.metadata.get("reference_start"),
+                leech_read.metadata.get("reference_end"),
+                bool(leech_read.metadata.get("is_reverse")),
+            ),
         )
 
     # Extract chunks

@@ -60,6 +60,7 @@ from leech.io.bam_reader import (
     count_bam_reads,
     raise_if_strand_excluded_everything,
 )
+from leech.io.focus_positions import ReadCoords
 from leech.io.motif_search import MotifMatch, MotifSearcher
 from leech.io.orientation import orient_read_info, stamp_orientation
 from leech.io.pod5_reader import read_pod5_signals_batch_cached
@@ -521,6 +522,12 @@ def _find_motif_positions(
         motif_config=config.motif,
         motif_searcher=motif_searcher,
         kmer_context=config.chunk.kmer_context,
+        coords=ReadCoords(
+            read_info.reference_name,
+            read_info.reference_start,
+            read_info.reference_end,
+            bool(read_info.is_reverse),
+        ),
     )
 
 
