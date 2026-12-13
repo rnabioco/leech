@@ -256,7 +256,7 @@ fn process_one_read_training(
     cigar_ops: Option<&[(u32, u32)]>,
     ref_seq: Option<&str>,
     signal_context_bases: Option<(i64, i64)>,
-) -> Vec<TrainingChunkResult> {
+) -> (Vec<TrainingChunkResult>, RefineOutcome) {
     let inputs = chunk::ReadInputs {
         raw: raw_i16,
         moves: mv,
@@ -269,16 +269,57 @@ fn process_one_read_training(
 
     match chunk::process_read(inputs, anchor, &cfg.process) {
         Some(processed) => {
-            extract_training_chunks_from_read(&processed, rid, positions, cfg, signal_context_bases)
+            let outcome = RefineOutcome::of(cfg, &processed);
+            (
+                extract_training_chunks_from_read(
+                    &processed,
+                    rid,
+                    positions,
+                    cfg,
+                    signal_context_bases,
+                ),
+                outcome,
+            )
         }
-        None => vec![],
+        None => (vec![], RefineOutcome::NotAttempted),
+    }
+}
+
+/// Whether one read's base-to-signal map went through the refinement DP
+/// (issue #514 S10).
+///
+/// escapepod's `chunk::process_read` leaves the move-table map in place when
+/// refinement was requested but could not run (empty/mismatched levels, an
+/// out-of-range boundary, a DP band it could not build) and says so through
+/// `ProcessedRead::refined`. Ignoring that flag made the fallback silent; the
+/// Python backend's `SigMapRefiner.refine_with_status` reports the same thing,
+/// and both are counted against the same set of reads (those submitted, i.e.
+/// with at least one focus base).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefineOutcome {
+    /// Refinement not configured (`cfg.process.refine` is `None`), or the read
+    /// never reached it.
+    NotAttempted,
+    Refined,
+    Failed,
+}
+
+impl RefineOutcome {
+    fn of(cfg: &PipelineConfig<'_>, processed: &chunk::ProcessedRead) -> Self {
+        match (cfg.process.refine.is_some(), processed.refined) {
+            (false, _) => RefineOutcome::NotAttempted,
+            (true, true) => RefineOutcome::Refined,
+            (true, false) => RefineOutcome::Failed,
+        }
     }
 }
 
 /// Run per-read training extraction in parallel (rayon, GIL released),
 /// then convert results to Python dicts with numpy arrays.
 ///
-/// Returns `(chunks, n_missing_from_pod5)`. The second figure counts
+/// Returns `(chunks, n_missing_from_pod5, n_refine_attempted,
+/// n_refine_failed)`; the last two are [`RefineOutcome`] tallies over the
+/// submitted reads (issue #514 S10). The second figure counts
 /// `read_ids` this POD5 has no signal for -- a read the caller submitted and
 /// this call silently produced nothing for. It is reported separately because
 /// the two ways a submitted read can yield no chunk are not the same event
@@ -305,7 +346,7 @@ fn _process_and_convert_training<'py>(
     cigar_tuples: &Option<Vec<Vec<(u32, u32)>>>,
     reference_sequences: &Option<Vec<Option<String>>>,
     signal_context_bases: Option<(i64, i64)>,
-) -> PyResult<(Vec<Py<PyAny>>, usize)> {
+) -> PyResult<(Vec<Py<PyAny>>, usize, usize, usize)> {
     let n_reads = read_ids.len();
 
     // Counted over the SUBMITTED ids, so it is directly comparable against
@@ -318,14 +359,14 @@ fn _process_and_convert_training<'py>(
         .count();
 
     // Phase 2: Per-read processing (parallel via rayon, GIL released)
-    let all_chunks: Vec<Vec<TrainingChunkResult>> = py.detach(|| {
+    let per_read: Vec<(Vec<TrainingChunkResult>, RefineOutcome)> = py.detach(|| {
         (0..n_reads)
             .into_par_iter()
             .map(|i| {
                 let rid = &read_ids[i];
                 let raw_i16 = match signal_map.get(rid.as_str()) {
                     Some(s) => s,
-                    None => return vec![],
+                    None => return (vec![], RefineOutcome::NotAttempted),
                 };
                 let cigar = cigar_tuples
                     .as_ref()
@@ -354,9 +395,19 @@ fn _process_and_convert_training<'py>(
             .collect()
     });
 
+    let n_refine_failed = per_read
+        .iter()
+        .filter(|(_, o)| *o == RefineOutcome::Failed)
+        .count();
+    let n_refine_attempted = n_refine_failed
+        + per_read
+            .iter()
+            .filter(|(_, o)| *o == RefineOutcome::Refined)
+            .count();
+
     // Phase 3: Convert to Python dicts (needs GIL)
     let mut results: Vec<Py<PyAny>> = Vec::new();
-    for chunks in all_chunks {
+    for (chunks, _) in per_read {
         for c in chunks {
             let dict = pyo3::types::PyDict::new(py);
             dict.set_item("signal", c.signal.into_pyarray(py))?;
@@ -410,7 +461,12 @@ fn _process_and_convert_training<'py>(
         }
     }
 
-    Ok((results, n_missing_from_pod5))
+    Ok((
+        results,
+        n_missing_from_pod5,
+        n_refine_attempted,
+        n_refine_failed,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -419,7 +475,8 @@ fn _process_and_convert_training<'py>(
 
 /// Extract training-format chunks for a batch of reads in one Rust call.
 ///
-/// Returns `(chunks, n_missing_from_pod5)`: a list of Python dicts, each
+/// Returns `(chunks, n_missing_from_pod5, n_refine_attempted,
+/// n_refine_failed)`: a list of Python dicts, each
 /// containing numpy arrays for signal, dwell, features, and metadata, and the
 /// number of submitted `read_ids` this POD5 holds no signal for. Labels and
 /// other Python-side metadata are attached by the caller.
@@ -501,7 +558,7 @@ pub fn extract_training_chunks<'py>(
     signal_context_bases_left: Option<i64>,
     signal_context_bases_right: Option<i64>,
     feature_channels: Option<Vec<String>>,
-) -> PyResult<(Vec<Py<PyAny>>, usize)> {
+) -> PyResult<(Vec<Py<PyAny>>, usize, usize, usize)> {
     let signal_context_bases = match (signal_context_bases_left, signal_context_bases_right) {
         (Some(l), Some(r)) => Some((l, r)),
         _ => None,

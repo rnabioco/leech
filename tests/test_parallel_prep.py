@@ -309,9 +309,9 @@ class TestRefinerSettingsReachRust:
 
         def _fake_extract(**kwargs):
             captured.update(kwargs)
-            # `(chunks, n_missing_from_pod5)` -- the shape leech_core returns
-            # since #325.
-            return [], 0
+            # `(chunks, n_missing_from_pod5, n_refine_attempted,
+            # n_refine_failed)` -- the shape leech_core returns since #514 S10.
+            return [], 0, 0, 0
 
         monkeypatch.setattr(parallel_mod, "_rs_extract_training_chunks", _fake_extract)
 

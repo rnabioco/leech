@@ -321,7 +321,8 @@ is not in the signal map to zero chunks, so from Python a pre-filtered batch
 and a batch the pipeline silently broke on look identical — which is what
 `_iter_rust_batches`' "submitted reads, no chunks back" heuristic (#267/#258)
 keys off. `extract_training_chunks` therefore returns
-`(chunks, n_missing_from_pod5)` rather than a bare list, and the heuristic
+`(chunks, n_missing_from_pod5, n_refine_attempted, n_refine_failed)` rather
+than a bare list (the last two since #514 S10, below), and the heuristic
 fires on `n_submitted - n_missing` instead of `n_submitted`: reads that were
 found and still produced nothing are failures exactly as before, and only a
 batch whose reads were *all* absent escapes it. Do not weaken that back to
@@ -329,6 +330,18 @@ batch whose reads were *all* absent escapes it. Do not weaken that back to
 
 A wholly mismatched BAM/POD5 pair (#166) is still caught — it extracts zero
 chunks, which `handle_prepare` raises on, naming the absent-read count.
+
+**A read whose refinement did not run is counted, never silently kept
+(issue #514 S10).** escapepod's `chunk::process_read` leaves the move-table
+map in place when refinement was requested and could not run, and says so in
+`ProcessedRead::refined`; `SigMapRefiner.refine_with_status` is the Python
+twin. Both backends tally `refine_attempted`/`refine_failed` over the reads
+with a focus base (the set Rust is handed), into the batch `attrition`
+counter; `prepare_training_data_parallel` reports them on the "Read yield"
+line and as `stats["refinement"]` (-> `prepare_config.json`), warns on any,
+and raises above `MAX_FAILED_READ_FRACTION`. Ignoring `refined` again would
+let those chunks sit in a different base-to-signal frame from the rest of the
+corpus with nothing to say so.
 
 ### POD5 access from Rust
 
