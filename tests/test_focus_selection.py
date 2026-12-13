@@ -24,7 +24,12 @@ from leech.io.focus_positions import (
     genomic_to_focus_index,
     sample_focus,
 )
-from leech.io.motif_search import MotifMatch, find_motif_in_sequence, iupac_pattern
+from leech.io.motif_search import (
+    MotifMatch,
+    find_motif_in_sequence,
+    iupac_pattern,
+    validate_motif,
+)
 
 # ---------------------------------------------------------------------------
 # IUPAC motifs
@@ -56,7 +61,10 @@ def test_iupac_respects_the_search_window():
 
 def test_non_iupac_motif_is_refused():
     with pytest.raises(ValueError, match="non-IUPAC"):
-        iupac_pattern("CXG")
+        validate_motif("CXG")
+    # The searcher itself does not raise mid-run: such a motif simply never matches.
+    assert find_motif_in_sequence("ACXGT", "CXG") == [1]
+    assert find_motif_in_sequence("ACAGT", "CXG") == []
 
 
 # ---------------------------------------------------------------------------

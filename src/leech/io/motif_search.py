@@ -250,21 +250,27 @@ def iupac_pattern(motif: str) -> re.Pattern[str] | None:
     ``None`` for a plain A/C/G/T/U motif, which keeps the exact-string search
     (and its exact, historical behaviour -- e.g. ``T`` does not match ``U``
     there). A sequence ``N`` never matches a motif base, ambiguous or not.
-    Raises ``ValueError`` on a character that is not an IUPAC code.
+    Also ``None`` for a motif with a non-IUPAC character, which the exact
+    search then never finds: :func:`validate_motif` is what refuses one, up
+    front in ``data prepare``, rather than mid-run in a worker.
     """
     motif = motif.upper()
     if motif in _IUPAC_CACHE:
         return _IUPAC_CACHE[motif]
-    bad = sorted(set(motif) - set(IUPAC_CODES))
-    if bad:
-        raise ValueError(f"motif {motif!r} has non-IUPAC character(s) {bad}")
-    if set(motif) <= set("ACGTU"):
+    if set(motif) <= set("ACGTU") or set(motif) - set(IUPAC_CODES):
         pattern = None
     else:
         body = "".join(f"[{IUPAC_CODES[c]}]" for c in motif)
         pattern = re.compile(f"(?=({body}))")
     _IUPAC_CACHE[motif] = pattern
     return pattern
+
+
+def validate_motif(motif: str) -> None:
+    """Raise ``ValueError`` if ``motif`` has a character that is not an IUPAC code."""
+    bad = sorted(set(motif.upper()) - set(IUPAC_CODES))
+    if bad:
+        raise ValueError(f"motif {motif!r} has non-IUPAC character(s) {bad}")
 
 
 class MotifSearcher(ABC):

@@ -252,10 +252,10 @@ def handle_prepare(
     # Genome-scale focus selection (issue #514 S9): IUPAC motifs, a BED of
     # sites, and a per-read cap, all applied in find_focus_bases.
     from leech.io.focus_positions import FocusPositions, default_max_chunks_per_read
-    from leech.io.motif_search import iupac_pattern
+    from leech.io.motif_search import validate_motif
 
     if motif is not None:
-        iupac_pattern(motif)  # raises on a non-IUPAC character, before any read
+        validate_motif(motif)  # before any read, not mid-run in a worker
     if focus_positions is not None and anchor != "reference":
         raise ValueError(
             "--focus-positions names genomic sites, so it needs --anchor reference "
