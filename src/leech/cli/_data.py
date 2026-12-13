@@ -198,7 +198,8 @@ data.command_order = ("prepare", "merge")
     help=(
         "Sequencing chemistry; sets --no-reverse-signal / --refine-signal-map / --kmer-table "
         "together. rna004: reversed signal, refinement with the bundled RNA004 table. "
-        "dna-r10: forward signal, no refinement (refinement needs --kmer-table). "
+        "dna-r10: forward signal, refinement with the bundled R10.4.1 400 bps DNA table at its "
+        "dominant base (6). "
         "custom: your flags; refinement needs --kmer-table. Omitted: legacy direct-RNA "
         "defaults, with a warning when they are relied on implicitly."
     ),
@@ -282,7 +283,7 @@ data.command_order = ("prepare", "merge")
     "--kmer-center-idx",
     type=int,
     default=None,
-    help="Position within the level table's k-mer that its level is attributed to (0-based). Default: the midpoint (k // 2; 4 for a 9-mer), which is what the RNA004 table uses. A table whose levels sit elsewhere needs it explicit (the DNA test fixture's dominant base is 6). Recorded in prepare_config.json.",
+    help="Position within the level table's k-mer that its level is attributed to (0-based). Default: the table's dominant base for --chemistry dna-r10 and custom (6 for the bundled DNA table, as Remora uses), the midpoint (k // 2; 4 for a 9-mer) for rna004 and no --chemistry. Recorded in prepare_config.json.",
 )
 @click.option(
     "--scale-iters",

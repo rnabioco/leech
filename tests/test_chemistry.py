@@ -23,8 +23,9 @@ def test_rna004_preset():
     assert _preset("rna004") == (True, True)
 
 
-def test_dna_preset_turns_both_off():
-    assert _preset("dna-r10") == (False, False)
+def test_dna_preset_forward_signal_with_refinement():
+    # Refinement on since #514 S11 (bundled DNA table); it was off before.
+    assert _preset("dna-r10") == (False, True)
 
 
 def test_dna_with_table_refines():
@@ -65,9 +66,10 @@ def test_rna004_contradiction_raises(rev, ref):
         enforce_chemistry("rna004", rev, ref, None)
 
 
-def test_dna_refine_without_table_raises_not_guesses():
-    with pytest.raises(ValueError, match="--kmer-table"):
-        enforce_chemistry("dna-r10", False, True, None)
+def test_dna_refine_without_table_uses_the_bundled_dna_table():
+    from leech.data import DNA_R10_KMER_TABLE
+
+    assert enforce_chemistry("dna-r10", False, True, None) == get_kmer_table(DNA_R10_KMER_TABLE)
 
 
 def test_dna_reversed_raises():

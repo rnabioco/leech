@@ -1223,7 +1223,7 @@ src/leech/           # Main package source
 ├── configs.py       # Dataclass-based configuration management
 ├── constants.py     # Project-wide constants and defaults
 ├── logging_config.py  # Logging setup
-├── data/            # Packaged kmer level table (rna004_9mer_levels_v1)
+├── data/            # Packaged ONT kmer level tables (RNA004, R10.4.1 DNA) + MPL-2.0 notice
 └── models/          # Model architectures
     ├── __init__.py            # Model registry and get_model()
     ├── nn.py                  # Layer registry + composition primitives

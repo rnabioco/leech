@@ -235,6 +235,13 @@ def handle_prepare(
     from leech.chemistry import enforce_chemistry
 
     kmer_table = enforce_chemistry(chemistry, reverse_signal, refine_signal_map, kmer_table)
+    if refine_signal_map:
+        # The center index (issue #514 D4/S11): explicit wins; dna-r10/custom
+        # take the table's dominant base; rna004 keeps the midpoint. Resolved
+        # here, before the label-divergence guard reads its lookahead.
+        from leech.chemistry import resolve_chemistry_center_idx
+
+        kmer_center_idx = resolve_chemistry_center_idx(chemistry, kmer_table, kmer_center_idx)
 
     # Strand policy (issue #514 D6/S8): resolved from the chemistry when unset,
     # checked against anchoring and the motif searcher before any read is read.
