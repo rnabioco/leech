@@ -2046,6 +2046,14 @@ class Trainer:
 
                 progress.update(epoch_task, advance=1)
 
+        if self._is_main and self.best_epoch > 0 and self.val_loader is not None:
+            logger.info(
+                f"Best validation {self._checkpoint_metric} "
+                f"{self.best_val_selection:.4f} at epoch {self.best_epoch} of "
+                f"{len(self.history['train_loss'])} "
+                f"(patience counter {self.patience_counter})"
+            )
+
         # Save final model. The writers are no-ops off rank 0; the barrier is
         # what keeps a rank from tearing down its process group while rank 0 is
         # still inside a collective-free write the others would outlive.
@@ -2236,6 +2244,7 @@ class Trainer:
             "best_val_auc": self.best_val_auc,
             "best_val_selection": self._serializable_best_val_selection(),
             "best_epoch": self.best_epoch,
+            "epochs_run": len(self.history["train_loss"]),
             "checkpoint_metric": self._checkpoint_metric,
             "final_train_loss": self.history["train_loss"][-1],
             "final_train_acc": self.history["train_acc"][-1],
