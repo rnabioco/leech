@@ -218,7 +218,9 @@ def _write_reference_from_md(path):
     (N elsewhere): enough for a forward-policy model's reference-mode search,
     and for "both" to resolve each read from it one indexed slice at a time."""
     with pysam.AlignmentFile(str(CAN_BAM), "rb") as bam:
-        contigs = {name: ["N"] * length for name, length in zip(bam.references, bam.lengths)}
+        contigs = {
+            name: ["N"] * length for name, length in zip(bam.references, bam.lengths, strict=True)
+        }
         for aln in bam:
             if aln.is_unmapped:
                 continue
