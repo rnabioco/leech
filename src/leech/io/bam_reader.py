@@ -90,8 +90,8 @@ def raise_if_strand_excluded_everything(stats: BamFilterStats, n_reads: int) -> 
             "No reads remain after strand/split exclusion: "
             f"{stats.reverse_strand} reverse-strand alignment(s) and "
             f"{stats.split_reads} split read(s) were excluded "
-            '(strand_policy: "forward"; reverse-strand alignments are not yet oriented, '
-            f"and processing them as forward registers them against the wrong bases). "
+            '(strand_policy: "forward" excludes reverse-strand alignments; '
+            "--strand both orients them, under --anchor reference). "
             f"{stats.summary()}."
         )
 
@@ -267,6 +267,11 @@ class ReadInfo:
         self.reference_end = aln.reference_end
         self.is_reverse = aln.is_reverse
         self.cigar_tuples = aln.cigartuples
+        #: True once :func:`leech.io.orientation.orient_read_info` has turned a
+        #: reverse-strand record into read order (issue #514 S8). SEQ, the CIGAR
+        #: and the reference are then read-order; ``is_reverse`` stays the
+        #: alignment's fact.
+        self.oriented = False
 
         # Reference sequence: reconstructed on first read, not here. See the
         # `reference_sequence` property -- `get_reference_sequence()` walks the
@@ -365,9 +370,20 @@ class ReadInfo:
         Returns a picklable object with the same attributes that
         ``ReferenceMotifSearcher`` reads from ``pysam.AlignedSegment``.
 
+        Raises ``ValueError`` for an oriented reverse-strand read: that searcher
+        works in reference-forward coordinates, and handing it a read-order
+        CIGAR would place the motif on the wrong strand without an error
+        (``--strand both`` refuses ``--motif-reference fasta`` up front for the
+        same reason; this is the per-read backstop).
+
         Returns:
             MockAlignment instance
         """
+        if getattr(self, "oriented", False):
+            raise ValueError(
+                f"read {self.read_id}: FASTA-mode motif search cannot serve an oriented "
+                "reverse-strand read (use --motif-reference bam with --strand both)"
+            )
         return MockAlignment(self)
 
 
@@ -399,6 +415,7 @@ def iter_read_info_batches(
     min_mapq: int = 0,
     require_tags: list[str] | None = None,
     stats: BamFilterStats | None = None,
+    include_reverse: bool = False,
 ) -> Iterator[list[ReadInfo]]:
     """
     Yield batches of ReadInfo objects from a BAM file.
@@ -425,6 +442,9 @@ def iter_read_info_batches(
         stats: Optional counter updated in place with records dropped by
             filtering -- including the reverse-strand and split reads
             excluded under ``strand_policy: "forward"``.
+        include_reverse: Let reverse-strand alignments through
+            (``strand_policy: "both"``). They arrive reference-forward; the
+            prepare workers orient them (:mod:`leech.io.orientation`).
 
     Yields:
         Lists of ReadInfo objects, each up to batch_size long
@@ -437,7 +457,11 @@ def iter_read_info_batches(
     cl_tag_found = False
     cl_warned = False
     for aln in iter_bam_alignments(
-        bam_path, min_mapq=min_mapq, require_tags=require_tags, stats=stats
+        bam_path,
+        min_mapq=min_mapq,
+        require_tags=require_tags,
+        stats=stats,
+        include_reverse=include_reverse,
     ):
         try:
             read_info = ReadInfo(aln)

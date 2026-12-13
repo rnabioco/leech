@@ -204,6 +204,19 @@ data.command_order = ("prepare", "merge")
     ),
 )
 @click.option(
+    "--strand",
+    type=click.Choice(["forward", "both"]),
+    default=None,
+    help=(
+        "Which alignments to use. forward: reverse-strand alignments are excluded and "
+        "counted. both: they are oriented into read order (SEQ, CIGAR and the reference "
+        "slice reverse-complemented together; the move table never turns) and every chunk "
+        "records its strand and genomic focus position. both requires --anchor reference "
+        "and refuses --motif-reference fasta. Default: both for --chemistry dna-r10, "
+        "forward otherwise. Recorded as strand_policy."
+    ),
+)
+@click.option(
     "--no-reverse-signal",
     is_flag=True,
     default=False,
@@ -424,6 +437,7 @@ def prepare(
     feature_start,
     feature_end,
     chemistry,
+    strand,
     min_samples_per_base,
     max_samples_per_base,
     no_reverse_signal,
@@ -515,6 +529,7 @@ def prepare(
         feature_end=feature_end,
         reverse_signal=reverse_signal,
         chemistry=chemistry,
+        strand=strand,
         min_samples_per_base=min_samples_per_base,
         max_samples_per_base=max_samples_per_base,
         anchor=anchor,

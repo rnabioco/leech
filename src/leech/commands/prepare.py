@@ -95,6 +95,7 @@ def handle_prepare(
     feature_end: int | None = None,
     reverse_signal: bool = True,
     chemistry: str | None = None,
+    strand: str | None = None,
     min_samples_per_base: float | None = None,
     max_samples_per_base: float | None = None,
     anchor: str = "reference",
@@ -180,6 +181,10 @@ def handle_prepare(
             declares nothing and checks nothing.
         allow_window_past_divergence: Proceed anyway; the corpus is recorded
             with ``label_divergence.status == "override"``.
+        strand: ``"forward"`` (exclude reverse-strand alignments) or ``"both"``
+            (orient them; needs ``anchor="reference"`` and refuses FASTA-mode
+            motif search). ``None`` resolves from the chemistry: ``both`` for
+            dna-r10, ``forward`` otherwise (issue #514 D6/S8).
 
     Returns:
         Dictionary with extraction statistics
@@ -222,6 +227,19 @@ def handle_prepare(
     from leech.chemistry import enforce_chemistry
 
     kmer_table = enforce_chemistry(chemistry, reverse_signal, refine_signal_map, kmer_table)
+
+    # Strand policy (issue #514 D6/S8): resolved from the chemistry when unset,
+    # checked against anchoring and the motif searcher before any read is read.
+    from leech.io.orientation import resolve_strand_policy, validate_strand_policy
+
+    strand = resolve_strand_policy(strand, chemistry, anchor=anchor)
+    validate_strand_policy(
+        strand,
+        anchor=anchor,
+        motif_reference=motif_reference,
+        motif=None if focus_tsv is not None else motif,
+    )
+    logger.info(f"Strand policy: {strand}")
 
     # Translocation-rate bounds (issue #514 S7): per chemistry, never inherited
     # across them. DNA has none measured, so a path that needs one is explicit.
@@ -499,6 +517,7 @@ def handle_prepare(
         chemistry=chemistry,
         chemistry_verification=chemistry_verification,
         basecaller=basecaller_provenance,
+        strand=strand,
     )
 
     # Write preparation config sidecar for downstream provenance

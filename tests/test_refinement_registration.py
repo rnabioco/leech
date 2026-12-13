@@ -11,8 +11,8 @@ What these tests pin (numbers measured on the 14 DNA / 20 tRNA fixture reads):
 
 - DNA R10.4.1 levels register at the table's dominant base (center 6, r ~ 0.57
   unrefined) and do **not** at the midpoint (center 4, r ~ 0).
-- A reverse-strand alignment processed as if forward does not register
-  (r ~ 0.007). S8 inverts that test.
+- A reverse-strand alignment registers once oriented into read order (r ~ 0.58)
+  and not as the BAM stores it (r ~ 0.007): S8 of #514 inverted the S0 test.
 - Signal-map refinement must *keep* registration. Under escapepod < 0.36.0 it
   lost it (DNA 0.57 -> 0.02, RNA004 0.25 -> 0.00; rnabioco/escapepod-rs#546),
   where an independent port of Remora's DP reaches 0.97 / 0.90. Fixed in
@@ -40,6 +40,7 @@ from legacy_bam_helpers import collect_read_infos
 
 from leech.configs import SignalConfig
 from leech.io import read_pod5_signal
+from leech.io.orientation import orient_read_info
 from leech.preparation.reader import build_leech_read
 from leech.signal_refine import SigMapRefiner, extract_levels
 
@@ -83,12 +84,15 @@ def _read_registrations(
     scale_iters=-1,
     oracle=False,
     strand=None,
+    orient=True,
 ):
     """Registration per read, for reads of the requested strand.
 
     ``scale_iters=-1`` leaves the move-table map untouched (no refinement);
     ``oracle=True`` runs the frozen Remora port in ``tests/reference_signal_refine.py``
-    over that untouched map instead of escapepod.
+    over that untouched map instead of escapepod. ``orient=False`` processes a
+    reverse-strand record as the BAM stores it (reference-forward), the
+    pre-S8 behaviour, as a negative control.
     """
     out = []
     for ri in collect_read_infos(bam):
@@ -96,6 +100,8 @@ def _read_registrations(
             continue
         if strand == "reverse" and not ri.is_reverse:
             continue
+        if orient:
+            ri = orient_read_info(ri)
         refiner = SigMapRefiner.from_table(table, scale_iters=scale_iters, center_idx=center_idx)
         refine = scale_iters >= 0
         config = SignalConfig(
@@ -178,12 +184,25 @@ def test_dna_levels_do_not_register_at_midpoint(anchor):
     assert abs(r) <= 0.15, f"DNA levels register at r={r:.3f} at the midpoint; expected ~0"
 
 
-def test_reverse_strand_reads_do_not_register_unoriented():
-    """Reverse-strand alignments are processed as forward today: SEQ/CIGAR/MD
-    are reference-forward while ``mv`` is in read order. S8 of #514 orients them
-    and inverts this test."""
-    r = _dna(DNA_DOMINANT, anchor="reference", strand="reverse")
-    assert abs(r) <= 0.15, f"reverse-strand reads register at r={r:.3f} without orientation"
+def test_reverse_strand_reads_register_after_orientation():
+    """S8 of #514 inverted ``test_reverse_strand_reads_do_not_register_unoriented``.
+
+    SEQ/CIGAR/MD are reference-forward while ``mv`` is in read order, so a
+    reverse-strand record processed as stored does not register (the negative
+    control); oriented by :func:`leech.io.orientation.orient_read_info` it
+    registers like a forward read (~0.58 unrefined, measured).
+    """
+    unoriented = _dna(DNA_DOMINANT, anchor="reference", strand="reverse", orient=False)
+    assert abs(unoriented) <= 0.15, f"unoriented reverse reads register at r={unoriented:.3f}"
+    oriented = _dna(DNA_DOMINANT, anchor="reference", strand="reverse")
+    assert oriented >= 0.45, f"oriented reverse-strand reads register at r={oriented:.3f}"
+
+
+def test_reverse_strand_refined_registration():
+    """Orientation and refinement together: the fixed DP keeps an oriented
+    minus-strand read registered."""
+    r = _dna(DNA_DOMINANT, anchor="reference", strand="reverse", scale_iters=2)
+    assert r >= 0.9, f"refined oriented reverse-strand reads register at r={r:.3f}"
 
 
 def test_reference_oracle_registers_dna():

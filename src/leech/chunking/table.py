@@ -33,6 +33,8 @@ _INT_FIELDS: tuple[tuple[str, str, bool], ...] = (
     ("cl_values", "cl_value", True),
     ("focus_signal_pos", "focus_signal_pos", False),
     ("junction_indels", "junction_indel", False),
+    # 0-based forward-strand coordinate of the focus base; -1 = unknown (#514 S8).
+    ("ref_positions", "ref_pos", True),
 )
 
 #: npz member -> chunk field, for plain boolean columns.
@@ -54,6 +56,8 @@ _TEXT_FIELDS: tuple[tuple[str, str, bool], ...] = (
     # POD5 run identity; "" = unknown (issue #394). Absent on older corpora.
     ("run_ids", "run_id", False),
     ("flow_cell_ids", "flow_cell_id", False),
+    # Alignment strand, "+"/"-"; "" = unknown (absent before issue #514 S8).
+    ("strands", "strand", False),
     ("sequences_with_kmer_context", "sequence_with_kmer_context", True),
 )
 
