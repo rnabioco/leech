@@ -260,20 +260,21 @@ def _note_attrition(
     motif_searcher: MotifSearcher | None,
     *,
     positions_known_empty: bool,
-) -> None:
+) -> str:
     """Record why a read that reached extraction contributed no chunk (#395).
 
     Called only for reads that produced nothing, so the hot path is untouched.
     ``no_motif`` / ``indel`` / ``unmapped_junction`` / ``length`` come from the
     searcher's own gate (:meth:`MotifSearcher.rejection_cause`); ``no_chunks``
     is a read that had focus bases and still yielded nothing (signal bounds).
+    Returns the cause recorded.
     """
     if motif_searcher is None or config.motif.motif is None:
         attrition["no_chunks"] += 1
-        return
+        return "no_chunks"
     if not positions_known_empty and _find_motif_positions(read_info, motif_searcher, config):
         attrition["no_chunks"] += 1
-        return
+        return "no_chunks"
     alignment = None
     if config.motif.motif_reference == "fasta" and config.motif.reference_sequences is not None:
         alignment = read_info.to_mock_alignment()
@@ -284,6 +285,17 @@ def _note_attrition(
         config.motif.motif,
     )
     attrition[cause] += 1
+    return cause
+
+
+#: ``attrition`` key counting reads whose signal-map refinement was requested
+#: and did not happen, so their chunks were cut on the move-table map (issue
+#: #514 S10). Not a loss cause -- the read still yields chunks -- and counted
+#: only over reads with at least one focus base, which is the set the Rust
+#: backend submits (and so the set both backends can count identically).
+REFINE_FAILED = "refine_failed"
+#: The denominator: reads with a focus base that reached refinement at all.
+REFINE_ATTEMPTED = "refine_attempted"
 
 
 def _process_read_infos(
@@ -389,10 +401,18 @@ def _process_read_infos(
             stamp_orientation(read_chunks, read_info, config.signal.anchor)
 
             all_chunks.extend(read_chunks)
+            had_focus = bool(read_chunks)
             if not read_chunks and attrition is not None:
-                _note_attrition(
-                    attrition, read_info, config, motif_searcher, positions_known_empty=False
+                had_focus = (
+                    _note_attrition(
+                        attrition, read_info, config, motif_searcher, positions_known_empty=False
+                    )
+                    == "no_chunks"
                 )
+            if had_focus and attrition is not None and _refinement_requested(config):
+                attrition[REFINE_ATTEMPTED] += 1
+                if leech_read.metadata.get("refine_failed"):
+                    attrition[REFINE_FAILED] += 1
 
         except Exception as e:
             logger.warning(f"Worker failed to process read {read_info.read_id}: {e}")
@@ -788,7 +808,17 @@ def _prepare_batch_rust_with_failures(
             "extension predates the (chunks, n_missing_from_pod5) return added "
             "in rnabioco/leech#325. Rebuild it with `bash rust/build.sh`."
         )
-    rust_chunks, n_missing_from_pod5 = rust_result
+    if len(rust_result) != 4:
+        raise RuntimeError(
+            "leech_core.extract_training_chunks returned a "
+            f"{len(rust_result)}-tuple; this extension predates the "
+            "(chunks, n_missing_from_pod5, n_refine_attempted, n_refine_failed) "
+            "return added in rnabioco/leech#514 S10. Rebuild it with `bash rust/build.sh`."
+        )
+    rust_chunks, n_missing_from_pod5, n_refine_attempted, n_refine_failed = rust_result
+    if attrition is not None:
+        attrition[REFINE_ATTEMPTED] += int(n_refine_attempted)
+        attrition[REFINE_FAILED] += int(n_refine_failed)
 
     # Attach Python-side labels/metadata.
     # The window Rust actually used, resolved by the same rule Python's
@@ -1116,6 +1146,74 @@ def _attrition_summary(
     return summary
 
 
+def _refinement_requested(config) -> bool:
+    """Whether this run asked for the map to go through the refinement DP.
+
+    The same condition both backends act on: a level table (the refiner), the
+    flag, and ``scale_iters >= 0`` (``-1`` means "table for residual channels,
+    no DP" on both sides). ``getattr``: dispatch tests use a bare stand-in config.
+    """
+    signal = getattr(config, "signal", None)
+    refiner = getattr(signal, "signal_refiner", None)
+    return bool(
+        getattr(signal, "refine_signal_map", False)
+        and refiner is not None
+        and getattr(refiner, "scale_iters", -1) >= 0
+    )
+
+
+def _refinement_summary(config, causes: Counter) -> dict:
+    """Refinement outcome over the reads that had a focus base (issue #514 S10).
+
+    ``reads_with_focus`` counts reads with at least one focus base that reached
+    refinement -- the reads the Rust backend submits, and the same set on the
+    Python backend, so both count identically. Written to
+    ``prepare_config.json`` as ``refinement``.
+    """
+    requested = _refinement_requested(config)
+    n_failed = int(causes.get(REFINE_FAILED, 0)) if requested else 0
+    reads_with_focus = int(causes.get(REFINE_ATTEMPTED, 0)) if requested else 0
+    return {
+        "requested": requested,
+        "reads_with_focus": reads_with_focus,
+        "reads_refine_failed": n_failed,
+        "refine_failed_fraction": (n_failed / reads_with_focus) if reads_with_focus else 0.0,
+    }
+
+
+def _check_refinement(refinement: dict, backend: str) -> None:
+    """Warn on any refine failure; raise above ``MAX_FAILED_READ_FRACTION``.
+
+    A read whose refinement fails keeps its move-table boundaries, so its chunks
+    sit in a different base-to-signal frame from every refined read's -- the
+    frame the model, its level-derived channels and the contract
+    (``refine_revision``) all assume. A few such reads are ordinary (a DP band
+    that cannot be built on a very short or degenerate read); most of a run
+    failing is a systematic problem (a table for the wrong chemistry, a wrong
+    centre index) and the corpus is refused for the same reason a mostly-failed
+    prepare is (issue #265).
+    """
+    n_failed = refinement["reads_refine_failed"]
+    if not refinement["requested"] or n_failed == 0:
+        return
+    total = refinement["reads_with_focus"]
+    fraction = refinement["refine_failed_fraction"]
+    if fraction > MAX_FAILED_READ_FRACTION:
+        raise RuntimeError(
+            f"prepare failed [{backend}]: signal-map refinement failed for {n_failed}/{total} "
+            f"reads with a focus base ({100.0 * fraction:.1f}%), above the "
+            f"{100.0 * MAX_FAILED_READ_FRACTION:.0f}% threshold "
+            f"(leech.preparation.parallel.MAX_FAILED_READ_FRACTION). Their chunks would be "
+            f"cut on the unrefined move-table map. Check that --kmer-table and "
+            f"--kmer-center-idx match the chemistry, or pass --no-refine-signal-map."
+        )
+    logger.warning(
+        f"Signal-map refinement failed for {n_failed}/{total} reads with a focus base "
+        f"({100.0 * fraction:.2f}%) [{backend}]; their chunks use the unrefined move-table "
+        f"map. Recorded as 'refinement' in prepare_config.json."
+    )
+
+
 def _count_reads_with_chunks(batch_chunks: list[dict]) -> int:
     """How many distinct reads in one batch produced at least one chunk.
 
@@ -1437,9 +1535,11 @@ def prepare_training_data_parallel(
         - total_missing_from_pod5
         - reads_unresolved,
     )
+    refinement = _refinement_summary(config, total_attrition)
     stats = {
         "bam_filter": bam_stats.to_dict(),
         "reference_source": reference_source,
+        "refinement": refinement,
         "reads_unresolved_reference": reads_unresolved,
         "total_reads": total_reads,
         "reads_with_motif": reads_with_chunks,
@@ -1490,6 +1590,13 @@ def prepare_training_data_parallel(
         f"({100.0 * total_missing_from_pod5 / total_reads:.2f}%); "
         f"{total_failed_reads} failed during processing"
         + (f" across {failed_batches} failed batch(es)" if failed_batches else "")
+        + (
+            f"; refinement failed for {refinement['reads_refine_failed']}/"
+            f"{refinement['reads_with_focus']} reads with a focus base "
+            f"(cut on the move-table map)"
+            if refinement["requested"]
+            else ""
+        )
     )
 
     if failed_batches > 0:
@@ -1525,5 +1632,7 @@ def prepare_training_data_parallel(
             f"({total_reads} reads seen, {total_missing_from_pod5} of them absent "
             f"from the POD5 and therefore never attempted.)"
         )
+
+    _check_refinement(refinement, backend)
 
     return all_chunks, stats

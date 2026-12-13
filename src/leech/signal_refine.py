@@ -277,8 +277,39 @@ class SigMapRefiner:
         *,
         expected_levels: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`refine_with_status` without the status flag."""
+        signal, refined_map, _refined = self.refine_with_status(
+            signal, sequence, seq_to_sig_map, expected_levels=expected_levels
+        )
+        return signal, refined_map
+
+    @property
+    def requested(self) -> bool:
+        """Whether this refiner moves the map at all (``scale_iters >= 0``).
+
+        The same rule leech_core applies when it builds ``RefineParams``
+        (``refine_scale_iters >= 0``); a refiner with ``scale_iters < 0`` only
+        supplies the level table for the residual channels.
+        """
+        return self.scale_iters >= 0
+
+    def refine_with_status(
+        self,
+        signal: np.ndarray,
+        sequence: str,
+        seq_to_sig_map: np.ndarray,
+        *,
+        expected_levels: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, bool]:
         """
         Refine signal normalization and mapping using expected kmer levels.
+
+        The third element is ``True`` only when the map went through the DP:
+        the same meaning as escapepod's ``ProcessedRead.refined``, which the
+        Rust backend reads. ``False`` with :attr:`requested` set is a refine
+        failure -- the map returned is the move-table map, unchanged
+        (issue #514 S10: both backends count these rather than falling back
+        silently).
 
         Matches remora's two-phase refinement:
         1. Rough rescale: quantile-based normalization correction
@@ -320,7 +351,7 @@ class SigMapRefiner:
         else:
             expected = expected_levels
         if expected.size == 0 or len(seq_to_sig_map) != expected.size + 1:
-            return signal, seq_to_sig_map
+            return signal, seq_to_sig_map, False
 
         # scale_iters < 0: no refinement at all.
         #
@@ -332,12 +363,12 @@ class SigMapRefiner:
         # escapepod's "one DP pass, no rescale" and would have refined the map
         # on the Rust path while Python left it untouched.
         if self.scale_iters < 0:
-            return signal, seq_to_sig_map
+            return signal, seq_to_sig_map, False
 
         sig_f32 = signal.astype(np.float32, copy=False)
         map_list = [int(x) for x in seq_to_sig_map]
         if map_list[0] < 0 or map_list[0] >= map_list[-1] or map_list[-1] > sig_f32.size:
-            return signal, seq_to_sig_map
+            return signal, seq_to_sig_map, False
 
         # escapepod builds RefineSettings internally (fixed banding, LSQ rough
         # rescale, Theil-Sen rescale, asymmetric dwell penalty). scale_iters maps
@@ -359,10 +390,10 @@ class SigMapRefiner:
             )
         except Exception as e:  # noqa: BLE001 - fall back to the input on any failure
             logger.debug(f"escapepod refine_signal_map failed: {e}")
-            return signal, seq_to_sig_map
+            return signal, seq_to_sig_map, False
 
         if len(refined_map) != len(seq_to_sig_map):
-            return signal, seq_to_sig_map
+            return signal, seq_to_sig_map, False
 
         # Take the refined boundaries, keep our own normalization.
         #
@@ -383,4 +414,4 @@ class SigMapRefiner:
         # makes, and for the same measured reason (#168): on tRNA-Met chunks,
         # per-base level vs expected k-mer level was r = +0.72 keeping our
         # normalization against +0.03 applying the fitted one.
-        return signal, np.asarray(refined_map)
+        return signal, np.asarray(refined_map), True

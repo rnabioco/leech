@@ -137,14 +137,20 @@ def build_leech_read(
             center_idx=signal_config.signal_refiner.center_idx,
         )
 
-    # Optional signal map refinement
+    # Optional signal map refinement. A read refinement was requested for and
+    # that did not go through the DP keeps its move-table map -- and is flagged
+    # `refine_failed` so the caller counts it (issue #514 S10), the same figure
+    # the Rust backend takes from escapepod's `ProcessedRead.refined`.
+    refine_failed = False
     if signal_config.refine_signal_map and signal_config.signal_refiner is not None:
         from leech.signal_refine import SigMapRefiner
 
-        if isinstance(signal_config.signal_refiner, SigMapRefiner):
-            norm_signal, seq_to_sig_map = signal_config.signal_refiner.refine(
+        refiner = signal_config.signal_refiner
+        if isinstance(refiner, SigMapRefiner):
+            norm_signal, seq_to_sig_map, refined = refiner.refine_with_status(
                 norm_signal, use_sequence, seq_to_sig_map, expected_levels=expected_levels
             )
+            refine_failed = refiner.requested and not refined
 
     dwells = np.diff(seq_to_sig_map)
 
@@ -177,7 +183,7 @@ def build_leech_read(
         signal_feats.update(kmer_residual_feats)
         sig_residual = compute_signal_residual(norm_signal, seq_to_sig_map, expected_levels)
 
-    meta = {"normalization": norm_params}
+    meta = {"normalization": norm_params, "refine_failed": refine_failed}
     if metadata:
         meta.update(metadata)
 

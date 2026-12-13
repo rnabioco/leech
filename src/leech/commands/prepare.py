@@ -639,6 +639,9 @@ def handle_prepare(
         _cfg_json["bam_filter"] = stats.get("bam_filter", {})
         # Where each read's reference came from (md / fasta / md+fasta), issue #514 S4.
         _cfg_json["reference_source"] = stats.get("reference_source", {})
+        # Reads whose refinement was requested and did not happen, so their
+        # chunks were cut on the move-table map (issue #514 S10).
+        _cfg_json["refinement"] = stats.get("refinement", {})
         with open(prepare_config_path, "w") as f:
             _json.dump(_cfg_json, f, indent=2)
 

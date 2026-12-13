@@ -130,6 +130,21 @@ signals, dwells, features, the stored feature window, the `signal_kmer` fields
 -- over a matrix of anchors, refinement settings, justifications and feature
 windows, and fails on any chunk field it has not been told how to compare.
 
+With refinement on, the yield line also reports how many reads with a focus
+base kept their move-table map because refinement could not run (issue #514
+S10):
+
+```text
+...; refinement failed for 3/9120 reads with a focus base (cut on the move-table map)
+```
+
+Both backends count the same reads, and `prepare_config.json` records the
+figures as `refinement`. A few failures are ordinary (a read too short or
+degenerate for the DP band) and only warn. More than half failing raises:
+it nearly always means the level table or `--kmer-center-idx` does not match
+the chemistry, and those chunks would sit in a different base-to-signal frame
+from the refined ones.
+
 ## Motif search strategies
 
 Leech supports two strategies for locating modification sites.
