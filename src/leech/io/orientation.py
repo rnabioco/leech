@@ -20,6 +20,17 @@ of a pipeline ends up oriented and the other not.
 :func:`reference_position` maps an index in the oriented reference slice back
 to a 0-based genomic coordinate on the forward strand, which is what the
 ``ref_pos`` chunk column records.
+
+**Why this is not escapepod's orientation.** escapepod >= 0.37.0 exports
+``escapepod.orient_alignment`` (escapepod-rs#550), and the defer-to-upstream
+rule would normally retire this copy. It does not here, because the two differ
+in their complement: leech complements ``U`` to ``A`` and leaves IUPAC codes
+other than ``N`` unchanged; escapepod passes ``U`` through (so that orienting
+twice returns the input) and complements ``R/Y``, ``K/M``, ``B/V``, ``D/H``.
+They agree exactly on ``ACGTN`` in either case.
+``tests/test_orientation_upstream.py`` pins both the agreement and the
+divergence. escapepod exports no Python ``reverse_complement`` or
+``reference_position``. Defer once the complement rules match.
 """
 
 from __future__ import annotations
