@@ -47,7 +47,8 @@ leech data prepare --pod5 FILE --bam FILE --output-dir DIR [OPTIONS]
 | `--signal-len INT` | `(L+R+1)*36` | Fixed emitted signal length for `--signal-context-bases` (default is a conservative slow-read rate, so a typical read pads rather than centre-crops). Ignored without `--signal-context-bases` |
 | `--feature-start INT` | `-5` | Feature window start offset from focus base, in bases along the read as basecalled/aligned (negative = upstream, i.e. 5' of the focus base) |
 | `--feature-end INT` | `5` | Feature window end offset from focus base (positive = downstream, i.e. 3' of the focus base; inclusive). Default is the k-mer window, `+kmer_context` |
-| `--label-divergence-position INT` | *(none)* | 0-based position, counted from the first base of `--motif`, where the label-defining sequence starts. Leech derives the focus-relative `D = P - --motif-offset` and refuses a window in which any stored input (features, k-mer feature channels, raw signal, signal residual, sequence) can carry the identity of a base at `+D` or beyond, before any read is opened. Requires `--motif`; refused with `--focus-tsv`. Sample-defined signal windows are bounded assuming a read no faster than 24 samples/base. Recorded in `prepare_config.json` as `label_divergence`; see [Declaring where the labels diverge](../data_preparation.md#declaring-where-the-labels-diverge) |
+| `--label-divergence-position INT` | *(none)* | 0-based position, counted from the first base of `--motif`, where the label-defining sequence starts. Leech derives the focus-relative `D = P - --motif-offset` and refuses a window in which any stored input (features, k-mer feature channels, raw signal, signal residual, sequence) can carry the identity of a base at `+D` or beyond, before any read is opened. Requires `--motif`; refused with `--focus-tsv`. Sample-defined signal windows are bounded by `--min-samples-per-base` (24 for RNA004). Recorded in `prepare_config.json` as `label_divergence`; see [Declaring where the labels diverge](../data_preparation.md#declaring-where-the-labels-diverge) |
+| `--label-quality-table FILE` | *(none)* | TSV/CSV (optionally `.gz`) or Parquet with `read_id` and `label_quality`; stamps a numeric `label_quality` on every chunk (NaN = unscored). Coverage is logged; leech does not estimate quality |
 | `--allow-window-past-divergence` | off | Proceed although the window reaches `--label-divergence-position`; recorded as status `override` and reported in every downstream metrics table |
 | `--feature-channels LIST` | *(historical twelve)* | Comma-separated feature-channel names selecting and ordering the corpus's feature rows, e.g. `dwell,dwell_log,level_mean,level_skew` -- or the single word `all` for every known channel (the historical twelve plus `level_skew`/`level_kurtosis`), so a corpus can be prepared once with everything and `model train --feature-channels` can pick a subset per run later, without re-preparing per ablation arm. Default (unset): `dwell,dwell_log,dwell_mean,dwell_std,dwell_ratio,level_mean,level_median,level_std,level_range,kmer_expected,kmer_residual,kmer_residual_abs` -- so omitting this flag reproduces every corpus prepared before it existed byte-identically. `level_skew`/`level_kurtosis` are also available individually (population skewness / Fisher excess kurtosis) but not in the default list. Row order *is* the model's input channel order: recorded in `prepare_config.json` as the expanded list (never the literal word `all`), carried into the trained model's config, and extracted exactly by `leech predict` (never re-chosen at predict time). `data merge` refuses to combine corpora whose lists differ. Both extraction backends (Rust and Python) honor it. Unknown names are refused before any read is touched. |
 
@@ -92,7 +93,10 @@ whenever the test corpus carries the field.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--base-justify STR` | `center` | Where to center signal chunk within the focus base: `start`, `center`, or `end` |
-| `--no-reverse-signal` | *(off)* | Do NOT reverse raw signal. By default signal is reversed for direct RNA (POD5 stores 3'->5'). Use this flag for DNA data. |
+| `--chemistry [rna004\|dna-r10\|custom]` | *(none)* | Sequencing chemistry; sets signal reversal, refinement and the level table together. `rna004`: reversed signal, refinement with the bundled RNA004 table. `dna-r10`: forward signal, no refinement unless `--kmer-table` is given. `custom`: your flags; refinement needs `--kmer-table`. Contradictory flags are refused. The declaration is verified against the POD5 run info and the BAM basecaller model (a contradiction raises; absent metadata is `unverified`) and recorded in `prepare_config.json` (`chemistry`, `chemistry_verification`). Omitted: the historical direct-RNA defaults apply with a warning, **except that data which says it is DNA raises and asks for `--chemistry dna-r10`** |
+| `--min-samples-per-base FLOAT` | `24` (RNA004 / no `--chemistry`); none otherwise | Fastest translocation rate a sample-defined window must tolerate; bounds the label-divergence guard's reach. Required with `--label-divergence-position` for `dna-r10`/`custom` unless `--signal-context-bases` is used. The BAM's measured samples/base (first 1000 reads) is checked against it and recorded in `prepare_config.json["samples_per_base"]`; a faster run raises |
+| `--max-samples-per-base FLOAT` | `36` (RNA004 / no `--chemistry`); none otherwise | Slowest rate, used to size the default `--signal-len` of `--signal-context-bases`. For `dna-r10`/`custom`, `--signal-context-bases` without `--signal-len` raises unless this is given |
+| `--no-reverse-signal` | *(off)* | Do NOT reverse raw signal. By default signal is reversed for direct RNA (POD5 stores 3'->5'). Use `--chemistry dna-r10` (or this flag) for DNA data. |
 | `--mask-seq-side [left\|right]` | *(none)* | Blank (`N`) sequence-branch bases strictly on that side (5'/left or 3'/right) of the focus base, in both `sequence` (base_onehot) and `sequence_with_kmer_context` (signal_kmer) -- the focus base itself is never masked. Prevents a feature+signal model from reading identity through bases upstream/downstream of a motif that would otherwise leak the label (e.g., tRNA-body identity leaking through acceptor-stem bases upstream of a 3'-end motif). Baked into the corpus, recorded in `prepare_config.json`, carried into the trained model's config, and reapplied automatically to live chunks by `leech predict`. Forces the Python extraction path (unsupported in Rust) at both prepare and predict time. `data merge` warns if the corpora being merged disagree on it. |
 | `--recover-softclip-signal / --no-recover-softclip-signal` | disabled | In reference-anchored mode, fill chunk samples that extend past the aligned region with real soft-clipped signal instead of zeros. Default off preserves Remora-compatible behavior. Not implemented in the Rust backend, so enabling it forces the Python extraction path (and `leech predict` follows suit for models trained with it). |
 
@@ -101,7 +105,8 @@ whenever the test corpus carries the field.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--refine-signal-map / --no-refine-signal-map` | enabled | Refine move-table base boundaries against expected k-mer levels. Use `--no-refine-signal-map` for DNA. |
-| `--kmer-table FILE` | *(bundled)* | K-mer level table; defaults to the table shipped with leech |
+| `--kmer-table FILE` | *(bundled)* | K-mer level table; defaults to the table shipped with leech (RNA004 only). Its sha256 is recorded in `prepare_config.json` |
+| `--kmer-center-idx INT` | `k // 2` (4 for a 9-mer) | 0-based position within the table's k-mer that its level is attributed to. Resolved once in Python and passed to both backends; recorded in `prepare_config.json`. A table that is not a full `4**k` table, or an out-of-range index, raises |
 | `--scale-iters INT` | `2` | `-1` = no refinement; `0` = one banded-DP pass without rescaling; `N` = N passes with Theil-Sen rescaling between them |
 
 !!! note "Refinement changes chunk contents"
@@ -109,6 +114,27 @@ whenever the test corpus carries the field.
     Refinement is **on by default** and moves base boundaries, so it changes
     every dwell and every level-derived feature. A corpus prepared with it on
     is not interchangeable with one prepared with it off.
+
+!!! warning "Refinement frame (escapepod v0.36.0)"
+
+    escapepod v0.36.0 fixed the banded refinement DP (it used to slide the whole
+    base-to-signal map toward the read start and pull boundaries toward the read's
+    median dwell). Every refined boundary, dwell and level-derived feature differs
+    from earlier releases, so corpora prepared and models trained before v0.18.0
+    must be re-prepared and retrained. `prepare_config.json` / `config.json` record
+    `refine_revision` and `escapepod_version`; a sidecar without them is the legacy
+    frame, `data merge` refuses to mix the two, and `predict` warns on a legacy model.
+
+!!! note "Strand, reference resolution and attrition"
+
+    Reverse-strand alignments and split reads (dorado `pi` tag) are excluded and
+    counted (`prepare_config.json["bam_filter"]`, `strand_policy: "forward"`). Under
+    `--anchor reference` the reference for each read comes from one resolver: `MD`
+    tag first, an indexed `--reference-fasta` second, compared when both exist. A
+    read with neither is skipped as `no_reference`, one whose MD disagrees with the
+    FASTA as `reference_mismatch`; if none resolve the run raises (use
+    `minimap2 --MD`, `samtools calmd` or `--reference-fasta`). The source is
+    recorded as `reference_source`. `predict` applies the same rules.
 
     The refined boundaries are taken; the affine `(scale, shift, drift)` fit
     that escapepod returns alongside them is deliberately discarded. Applying
@@ -169,6 +195,15 @@ leech data merge -i LABEL=FILE -i LABEL=FILE -o DIR [OPTIONS]
 | `--k-fold` | `1` | Number of cross-validation folds. When > 1, creates k-fold splits (must be >= 3) |
 | `--comparison-spec` | -- | TSV file with batch comparison specs |
 | `--split-by` | -- | NPZ field to split by group instead of by read (e.g. `reference_names`); reads sharing a value stay in the same split |
+| `--split-from DIR` | -- | Directory of an earlier merge (`train/val/test.npz`): reproduce its read-level assignment so arms compare on identical read sets. Reads absent from it are dropped (counted per input) and `merge_provenance.json` records the source. Not compatible with `--k-fold`, `--comparison-spec`, `--split-by` or `--holdout-run` |
+
+!!! warning "Merge enforces the data contract"
+
+    `data merge` raises (naming both values) when inputs disagree on
+    `reverse_signal`, signal normalisation, anchor, `refine_signal_map`, refinement
+    scale iterations and half-bandwidth, the resolved k-mer center index, the
+    level-table hash, or the refinement frame. An input with no `prepare_config.json`
+    counts as legacy direct RNA.
 
 **Examples:**
 
@@ -295,6 +330,7 @@ from a fresh optimizer and logs a warning. It has no effect on
 |--------|---------|-------------|
 | `--loss STR` | `bce` | Loss function: `bce`, `focal`, `cross_entropy`, or `noise_corrected_bce` |
 | `--focal-gamma FLOAT` | `2.0` | Focal loss gamma (only with `--loss focal`) |
+| `--min-label-quality FLOAT` | *(none)* | Drop TRAIN chunks whose `label_quality` is below this; validation is untouched so a threshold sweep stays comparable. Raises if the corpus is unscored or partly scored |
 | `--label-noise-rate STR` | -- | `group=rate[,group=rate,...]` per-`source_group` label-flip probability for `--loss noise_corrected_bce` (e.g. `gold=0.09,enzymatic=0.17`). Unmapped groups get rate 0. See [Label-noise-aware loss](../api/training.md#label-noise-aware-loss). |
 | `--focal-neg-gamma FLOAT` | none (symmetric) | Separate gamma for negative-labeled examples, making the focal loss asymmetric (only with `--loss focal`). Larger than `--focal-gamma` down-weights easy negatives harder, shaping the loss for a low-FPR operating regime |
 
@@ -768,7 +804,9 @@ leech predict --pod5 FILE --bam FILE --output FILE (--model DIR | --bundle FILE 
 |--------|---------|-------------|
 | `--device STR` | auto | `cuda` or `cpu` |
 | `--base-justify STR` | `center` | Signal chunk centering |
-| `--no-reverse-signal` | *(off)* | Disable signal reversal (use for DNA data) |
+| `--no-reverse-signal` | *(off)* | Only for legacy models that record no orientation. Orientation is read from the model's recorded `reverse_signal`; a flag that contradicts it raises |
+| `--kmer-table FILE` | *(bundled RNA004)* | Level table the model was trained against. Must match the model's recorded `kmer_table_sha256` or predict raises (a model recording no hash is logged as unverified) |
+| `--positions-per-read INT` | all | Bundle predict only: cap on motif sites scored per read, lowest position first. BAM `aa/ac/am/pn/pp` describe the first site; reads with several also carry `sp/sa/sc`; the TSV has one row per site and a `position` column |
 
 **Confidence and abstention:**
 
