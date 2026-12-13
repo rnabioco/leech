@@ -82,6 +82,23 @@ logger = logging.getLogger("leech.training")
 console = make_console()
 
 
+def _deployment_record(prepare_metadata: dict) -> dict[str, Any]:
+    """``molecule``/``sample_rates`` for config.json, from the prepare sidecar.
+
+    Only what the sidecar supports: the recorded keys, else (a sidecar from
+    before #514 S14) what its ``chemistry_verification`` block derives. Nothing
+    when it has neither, so :mod:`leech.deployment` reads the model as legacy.
+    """
+    from leech.deployment import config_molecule, config_sample_rates
+
+    out: dict[str, Any] = {}
+    if "molecule" in prepare_metadata or "chemistry_verification" in prepare_metadata:
+        out["molecule"] = config_molecule(prepare_metadata)
+    if "sample_rates" in prepare_metadata or "chemistry_verification" in prepare_metadata:
+        out["sample_rates"] = config_sample_rates(prepare_metadata)
+    return out
+
+
 def _seed_worker(worker_id: int) -> None:
     """Seed a DataLoader worker's RNGs for reproducible augmentation.
 
@@ -3421,6 +3438,11 @@ def train_model(
         # same policy, orienting reverse-strand reads under "both". Absent = the
         # corpus predates S3/S8 and is treated as "forward".
         "strand_policy": prepare_metadata.get("strand_policy", "forward"),
+        # The deployment contract's data facts (issue #514 S14): written into
+        # every export and bundle by leech.deployment. Carried only when the
+        # sidecar records them (or the verification they derive from); a
+        # checkpoint without them is legacy direct RNA, rate unrecorded.
+        **_deployment_record(prepare_metadata),
         "reverse_signal": prepare_metadata.get("reverse_signal", True),
         "refine_signal_map": prepare_metadata.get("refine_signal_map", True),
         "refine_scale_iters": prepare_metadata.get("refine_scale_iters", 2),

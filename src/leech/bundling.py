@@ -119,6 +119,22 @@ def _validate_arch_match(
                 f"Bundle member {pair} was trained with strand_policy {policy!r}, the "
                 f"reference member with {ref_policy!r}; a bundle applies one policy."
             )
+        # The rest of the deployment contract (issue #514 S14): a bundle
+        # declares one molecule, one sample rate and one refinement frame.
+        from leech.deployment import deployment_preprocessing
+
+        ref_prep = deployment_preprocessing(ref_full_config)
+        prep = deployment_preprocessing(pair_full_config)
+        diffs = [
+            f"{k}: {prep.get(k)!r} vs {ref_prep.get(k)!r}"
+            for k in sorted(set(prep) | set(ref_prep))
+            if prep.get(k) != ref_prep.get(k)
+        ]
+        if diffs:
+            raise ValueError(
+                f"Bundle member {pair} disagrees with the reference member on the "
+                f"deployment contract ({'; '.join(diffs)}); a bundle declares one."
+            )
     if _arch_config_for_comparison(pair_arch_config) != _arch_config_for_comparison(
         ref_arch_config
     ):
@@ -211,14 +227,25 @@ def _load_dwell_template_bytes(config: dict, base_dir: Path) -> tuple[bytes | No
     return data, hashlib.sha256(data).hexdigest()
 
 
-def _bundle_metadata_base(architecture: str, version: str) -> dict:
-    """Common metadata keys shared across every bundle format."""
+def _bundle_metadata_base(architecture: str, version: str, full_config: dict) -> dict:
+    """Common metadata keys shared across every bundle format.
+
+    Includes the deployment contract (issue #514 S14) from the reference
+    member's recorded config: ``preprocessing`` (the keys escapepod accepts in
+    ``waveform_model.preprocessing``) and ``deployment_provenance``. Members
+    already agree on it (:func:`_validate_arch_match`). A bundle written before
+    S14 carries neither and is read as legacy direct RNA.
+    """
+    from leech.deployment import deployment_preprocessing, deployment_provenance
+
     return {
         "bundle_version": version,
         "architecture": architecture,
         "created_at": datetime.now(UTC).isoformat(),
         "leech_version": leech.__version__,
         "git_commit": leech._get_git_revision(),
+        "preprocessing": deployment_preprocessing(full_config),
+        "deployment_provenance": deployment_provenance(full_config),
     }
 
 
@@ -278,7 +305,7 @@ def create_bundle(
     bundle = {
         "metadata": {
             "format_version": 1,
-            **_bundle_metadata_base(architecture, version),
+            **_bundle_metadata_base(architecture, version, ref_full_config),
             "comparison_type": comparison_type,
             "num_models": len(models_dict),
             "pairs": pairs,
@@ -358,7 +385,7 @@ def create_multiclass_bundle(
     bundle = {
         "metadata": {
             "format_version": 1,
-            **_bundle_metadata_base(architecture, version),
+            **_bundle_metadata_base(architecture, version, full_config),
             "comparison_type": "multiclass",
             "num_models": 1,
             "num_classes": num_classes,
@@ -476,7 +503,7 @@ def create_torchscript_bundle(
     bundle = {
         "metadata": {
             "format_version": 3,
-            **_bundle_metadata_base(architecture, version),
+            **_bundle_metadata_base(architecture, version, ref_full_config),
             "comparison_type": comparison_type,
             "num_models": len(models_dict),
             "pairs": pairs,
@@ -581,7 +608,7 @@ def create_vmap_bundle(
     bundle = {
         "metadata": {
             "format_version": 4,
-            **_bundle_metadata_base(architecture, version),
+            **_bundle_metadata_base(architecture, version, ref_full_config),
             "comparison_type": comparison_type,
             "num_models": len(pairs),
             "pairs": pairs,

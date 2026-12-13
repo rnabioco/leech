@@ -155,6 +155,35 @@ The log reports each count at the end of the run. The output reads with
 anything that understands `MM`/`ML`, for example
 `modkit pileup sample.mods.bam out.bed`.
 
+## 5. Ship
+
+`leech model export --format onnx` and `leech model bundle` both record what a
+runtime needs to score the model correctly, from the checkpoint's own config:
+
+| Key | DNA model | Legacy model (no record) |
+|---|---|---|
+| `strand_policy` | `both` (the `dna-r10` default) | `forward` |
+| `molecule` | `dna` | `rna` |
+| `sample_rate` | the POD5's rate, e.g. `5000` | not recorded, not checked |
+| `refine_revision` | `current` | `legacy` |
+
+The ONNX contract's `preprocessing` block is exactly what escapepod (>= 0.37.0)
+accepts in a bundle's `waveform_model.preprocessing`, so a builder copies it
+verbatim. `escpod classify` then refuses a POD5 sampled at another rate or
+sequenced with the other molecule's kit, orients minus-strand records under
+`both`, and warns on a `legacy` frame.
+
+`leech predict` applies the same two data checks to a checkpoint or bundle:
+
+- A declared sample rate that differs from the POD5 run info raises.
+- A declared molecule that the run's kit or experiment type contradicts raises.
+
+Metadata the POD5 lacks is logged as unverified. A model that records no
+molecule is treated as direct RNA, and a contradiction is a warning, not an
+error. `sample_rate` is left out when a corpus spans several rates; merge keeps
+every input's rate rather than the first's. Merging an RNA corpus with a DNA
+corpus raises.
+
 ## The pipeline
 
 The Snakemake workflow forwards `chemistry` to every prepare rule. See
@@ -162,8 +191,8 @@ The Snakemake workflow forwards `chemistry` to every prepare rule. See
 
 ## Not yet supported
 
-- **Bundles.** `leech model bundle` of DNA models waits on upstream schema
-  support in escapepod-rs. Bundled predictions write `MP`/`lm` only.
+- **Standard tags from bundles.** Bundled predictions write `MP`/`lm` only;
+  `MM`/`ML` come from single-model predict.
 - **pA scaling in Rust.** DNA uses median-MAD normalisation; pA scaling is
   Python-only.
 - **Validation on real data.** Registration and backend parity were measured

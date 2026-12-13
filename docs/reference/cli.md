@@ -605,6 +605,14 @@ leech model bundle-info --bundle FILE
 
 Shows architecture, version, comparison type, included pairs, and file size.
 
+Bundles also record the deployment contract (`preprocessing`: `strand_policy`,
+`molecule`, `sample_rate`, `refine_revision`), taken from the members' own
+`config.json`. Every member must agree on it, or `leech model bundle` raises.
+At predict the stored block is checked against the bundle's config, and the
+declared molecule and sample rate against the POD5 run info. A bundle written
+before this was recorded is read as direct RNA, forward strand, legacy
+refinement frame, with the sample rate unverified.
+
 ### leech model calibrate
 
 Learn post-hoc calibration on the validation set. Binary models use Platt scaling (fits `a, b` so `sigmoid(a*logit + b)` is better calibrated). Multiclass models use temperature (default), matrix, or Dirichlet scaling.
@@ -638,16 +646,32 @@ leech model calibrate --model-dir models/one_vs_all/ --val-data val.npz
 
 ### leech model export
 
-Export a trained model as a standalone `.pt` file, loadable with `torch.export.load()` without the leech codebase.
+Export a trained model as a standalone file: a `.pt` loadable with `torch.export.load()` without the leech codebase, or an ONNX graph for a runtime without PyTorch.
 
 ```bash
-leech model export --model-dir DIR --output FILE
+leech model export --model-dir DIR --output FILE [--format torch|onnx]
 ```
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--model-dir DIR` | *(required)* | Model checkpoint directory |
-| `-o, --output FILE` | *(required)* | Output `.pt` file |
+| `-o, --output FILE` | *(required)* | Output `.pt` (torch) or `.onnx` (onnx) file |
+| `--format` | `torch` | `torch` or `onnx` |
+
+With `--format onnx`, a `.json` contract is written beside the graph. It names
+each input's role and the output convention, and carries two blocks taken from
+the checkpoint's recorded config (never from CLI defaults):
+
+| Block | Keys | Use |
+|---|---|---|
+| `preprocessing` | `strand_policy`, `molecule`, `sample_rate`, `refine_revision` | Copy verbatim into an escapepod bundle's `waveform_model.preprocessing` (escapepod >= 0.37.0). Only keys escapepod accepts there. |
+| `provenance` | `chemistry`, `kmer_table_sha256`, `refine_kmer_center_idx`, `sample_rates`, `escapepod_version` | Names and hashes, not rules |
+
+A key that cannot be resolved is left out, which escapepod reads as its
+default: no `sample_rate` when the corpus recorded none or several (unchecked),
+no `molecule` for a `custom` chemistry whose run metadata does not settle it
+(read as `rna`). A checkpoint from before this was recorded exports as
+`forward` / `rna` / `legacy`.
 
 **Example:**
 

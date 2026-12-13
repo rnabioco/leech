@@ -37,11 +37,17 @@ class RunMetadata:
 def read_run_metadata(pod5_path: Path) -> RunMetadata:
     """Run metadata of a POD5 file or directory; empty (unknown) if unreadable."""
     meta = RunMetadata()
+    # A bare `escapepod.Reader` per file, never entered: entering it (or a
+    # `DatasetReader`) warms the read-id index on Rust worker threads, and
+    # `predict` calls this before its Python backend forks an `mp.Pool` -- a
+    # fork after those threads exist can hang the children (CLAUDE.md, "A test
+    # that exercises the real mp.Pool"). Run info needs no index.
     try:
         import escapepod
 
-        with escapepod.DatasetReader(str(pod5_path)) as ds:
-            run_infos = list(ds.run_infos)
+        path = Path(pod5_path)
+        files = sorted(path.glob("*.pod5")) if path.is_dir() else [path]
+        run_infos = [ri for f in files for ri in escapepod.Reader(str(f)).run_infos]
     except Exception as e:  # unreadable source: unverified, not an error here
         logger.debug("could not read run info from %s: %s", pod5_path, e)
         return meta

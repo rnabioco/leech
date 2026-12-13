@@ -880,7 +880,10 @@ def export(model_dir, output, fmt):
            graph naming each input's role and the output convention -- a single
            BCE logit for a binary checkpoint, a softmax over `num_out` classes
            for a multiclass one (`loss_type: cross_entropy`) -- neither of
-           which a consumer can recover from the graph.
+           which a consumer can recover from the graph. Its `preprocessing`
+           block (strand_policy, molecule, sample_rate, refine_revision) is
+           what escapepod reads from a bundle's
+           `waveform_model.preprocessing`, from the checkpoint's own config.
 
     With `--seq-encoding signal_kmer`, the `sequence` input is produced outside
     the model, in the dataset. The contract names how; `leech-core` ships that
