@@ -7,13 +7,17 @@ who missed both flags got reversed signal and RNA-refined boundaries, silently.
 
 ``--chemistry`` sets the pair together and makes the table explicit:
 
-====== ================ ================ ===========================
-name   reverse_signal   refine_signal    kmer table
-====== ================ ================ ===========================
-rna004 True             True             bundled (or ``--kmer-table``)
-dna-r10 False           False            none; refinement needs ``--kmer-table``
-custom as flags         as flags         ``--kmer-table`` if refining
-====== ================ ================ ===========================
+======= ================ ================ ====================================
+name    reverse_signal   refine_signal    kmer table (center index)
+======= ================ ================ ====================================
+rna004  True             True             bundled RNA004 (midpoint, 4)
+dna-r10 False            True             bundled R10.4.1 400 bps (dominant, 6)
+custom  as flags         as flags         ``--kmer-table`` if refining (dominant)
+======= ================ ================ ====================================
+
+``dna-r10`` refined nothing until escapepod v0.36.0 fixed the refinement DP
+(escapepod-rs#546); since #514 S11 it refines against the bundled DNA table at
+the table's dominant base, as Remora and ONT's modbase configs do (D4/D5).
 
 Omitting ``--chemistry`` keeps the historical RNA004 behaviour so existing runs
 produce identical output, but warns when it is the implicit defaults being relied
@@ -60,7 +64,7 @@ def samples_per_base_bounds(chemistry: str | None) -> tuple[float, int] | None:
 # (reverse_signal, refine_signal_map) a preset implies; None = caller's choice.
 PRESETS: dict[str, tuple[bool | None, bool | None]] = {
     "rna004": (True, True),
-    "dna-r10": (False, False),
+    "dna-r10": (False, True),
     "custom": (None, None),
 }
 
@@ -86,7 +90,6 @@ def preset_defaults(
         reverse_signal = p_rev
     if not refine_explicit:
         if p_ref is not None:
-            # A supplied table is an explicit request for refinement on dna-r10.
             refine_signal_map = p_ref or kmer_table is not None
         else:
             refine_signal_map = kmer_table is not None
@@ -102,11 +105,12 @@ def enforce_chemistry(
     """Check the settings against the chemistry; return the table to use.
 
     Raises ``ValueError`` on a contradiction, or when refinement is on and no
-    table resolves for a non-RNA chemistry. Returns ``kmer_table`` unchanged
-    except that the bundled RNA004 table is filled in for ``rna004`` (and for
-    ``None``, with a warning).
+    table resolves (``custom`` has none bundled). Returns ``kmer_table``
+    unchanged except that the chemistry's bundled table is filled in for
+    ``rna004`` and ``dna-r10`` (and the RNA004 one for ``None``, with a
+    warning). Passing one chemistry's bundled table under another raises.
     """
-    from leech.data import get_kmer_table
+    from leech.data import bundled_kmer_table, bundled_table_chemistry, get_kmer_table
 
     if chemistry is None:
         if refine_signal_map and kmer_table is None:
@@ -125,6 +129,15 @@ def enforce_chemistry(
         return kmer_table
     if chemistry not in PRESETS:
         raise ValueError(f"unknown chemistry {chemistry!r}; expected one of {CHEMISTRIES}")
+    if kmer_table is not None and chemistry in REGISTRY:
+        # A bundled table under the other chemistry's name is a mix-up, not a
+        # choice: levels from the wrong molecule register at r ~ 0.
+        owner = bundled_table_chemistry(Path(kmer_table))
+        if owner is not None and owner != chemistry:
+            raise ValueError(
+                f"--kmer-table {kmer_table} is the bundled {owner} level table, but "
+                f"--chemistry is {chemistry}. Drop --kmer-table to use the {chemistry} table."
+            )
     if chemistry == "rna004":
         if not reverse_signal or not refine_signal_map:
             raise ValueError(
@@ -138,12 +151,35 @@ def enforce_chemistry(
             "drop the conflicting setting or use --chemistry custom"
         )
     if refine_signal_map and kmer_table is None:
+        bundled = bundled_kmer_table(chemistry)
+        if bundled is not None:
+            return bundled
         raise ValueError(
             f"--chemistry {chemistry} with signal-map refinement requires --kmer-table: "
-            "there is no bundled level table for this chemistry (the bundled one is RNA004). "
+            "it declares no chemistry, so there is no bundled level table to assume. "
             "Pass --kmer-table or --no-refine-signal-map."
         )
     return kmer_table
+
+
+def resolve_chemistry_center_idx(
+    chemistry: str | None, kmer_table: Path | None, center_idx: int | None
+) -> int | None:
+    """The k-mer center index a run refines at, before ``resolve_center_idx``.
+
+    An explicit ``center_idx`` always wins. Otherwise (issue #514 D4/S11):
+    ``rna004`` and no ``--chemistry`` keep the midpoint (``None``) -- RNA004
+    moves to its dominant base only together with a retrain; ``dna-r10`` and
+    ``custom`` take the table's dominant base, as Remora does, read by
+    escapepod's ``KmerTable.dominant_base`` rather than recomputed here.
+    """
+    if center_idx is not None and center_idx >= 0:
+        return center_idx
+    if chemistry not in ("dna-r10", "custom") or kmer_table is None:
+        return center_idx
+    import escapepod
+
+    return int(escapepod.KmerTable.from_file(str(kmer_table)).dominant_base)
 
 
 # ---------------------------------------------------------------------------

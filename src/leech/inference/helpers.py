@@ -250,7 +250,8 @@ def resolve_inference_kmer_table(config_sha256: str | None, kmer_table: Path | N
 
     A model's table is its sha256 plus its center index (issue #514, S2).
     Resolution order: an explicit ``kmer_table`` (``--kmer-table``), else the
-    table bundled with leech. Either must hash to the model's recorded
+    bundled table whose hash is the model's (RNA004 or, since #514 S11, the
+    R10.4.1 DNA table), else the bundled RNA004 table. Any must hash to the model's recorded
     ``kmer_table_sha256``; a mismatch raises, because refinement against a
     different table silently moves every base boundary the model was trained on
     -- the old behavior (a warning, then proceeding with the bundled RNA004
@@ -260,11 +261,17 @@ def resolve_inference_kmer_table(config_sha256: str | None, kmer_table: Path | N
     or a Remora model) is *unverified*: the candidate table is used and that is
     logged, never guessed to be right.
     """
-    from leech.data import compute_kmer_table_sha256, get_kmer_table
+    from leech.data import compute_kmer_table_sha256, find_bundled_kmer_table, get_kmer_table
 
-    candidate = Path(kmer_table) if kmer_table is not None else get_kmer_table()
+    if kmer_table is not None:
+        candidate, source = Path(kmer_table), "--kmer-table"
+    else:
+        bundled = find_bundled_kmer_table(config_sha256) if config_sha256 is not None else None
+        if bundled is not None:
+            candidate, source = bundled, f"the bundled table {bundled.name}"
+        else:
+            candidate, source = get_kmer_table(), "the bundled RNA004 table"
     live_sha256 = compute_kmer_table_sha256(candidate)
-    source = "--kmer-table" if kmer_table is not None else "the bundled RNA004 table"
     if config_sha256 is None:
         logger.info(
             "Model records no k-mer table hash (legacy or Remora model): using %s "

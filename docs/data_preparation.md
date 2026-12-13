@@ -203,7 +203,7 @@ info and the BAM basecaller model:
 
 ```bash
 leech data prepare --chemistry rna004 ...    # reversed signal, bundled RNA004 table
-leech data prepare --chemistry dna-r10 ...   # forward signal, no refinement unless --kmer-table
+leech data prepare --chemistry dna-r10 ...   # forward signal, bundled R10.4.1 DNA table, center 6
 leech data prepare --chemistry custom --kmer-table my_levels.txt ...
 ```
 
@@ -214,7 +214,20 @@ chemistry also sets the translocation-rate bounds (`--min-samples-per-base`,
 `--max-samples-per-base`): RNA004 uses 24 and 36 samples/base, DNA has no
 measured bound and needs them explicit where a rate is required. The measured
 rate is recorded in `prepare_config.json["samples_per_base"]`. A level table
-whose levels are not attributed to the middle base needs `--kmer-center-idx`.
+whose levels are not attributed to the middle base needs `--kmer-center-idx`
+under `rna004`; `dna-r10` and `custom` default to the table's dominant base
+(6 for the bundled DNA table, which is what Remora uses).
+
+`dna-r10` refines against the bundled ONT R10.4.1 E8.2 400 bps 9-mer table
+since #514 S11. Before escapepod v0.36.0 the refinement DP moved base
+boundaries away from the signal (escapepod-rs#546), so `dna-r10` did not
+refine at all; with the fix, the DNA fixture reads register at r ~0.98
+refined (0.56 unrefined). A `dna-r10` corpus prepared before this change has
+no level-derived channels and a different contract; re-prepare it rather
+than merging it with a new one (`data merge` refuses the mix). Pass
+`--no-refine-signal-map` to keep the old behaviour. The bundled tables are
+Oxford Nanopore's `kmer_models` files, unmodified, under the MPL-2.0 (see
+`src/leech/data/KMER_TABLES_NOTICE.txt`).
 
 `leech predict` takes orientation and the level table from the model, not from
 its own flags; pass `--kmer-table` for a model trained on a non-bundled table.
