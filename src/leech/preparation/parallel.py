@@ -278,7 +278,10 @@ def _note_attrition(
     if config.motif.motif_reference == "fasta" and config.motif.reference_sequences is not None:
         alignment = read_info.to_mock_alignment()
     cause = motif_searcher.rejection_cause(
-        read_info.read_id, _extraction_sequence(read_info, config), alignment, config.motif.motif
+        read_info.read_id,
+        _extraction_sequence(read_info, config),
+        alignment,  # ty: ignore[invalid-argument-type]  # Optional narrowed by earlier validation
+        config.motif.motif,
     )
     attrition[cause] += 1
 
@@ -476,7 +479,10 @@ def _process_pooled_batch(
     seq, read_infos = args
     attrition: Counter = Counter()
     chunks, n_failed, n_missing = _process_read_infos(
-        read_infos, _worker_config, _worker_motif_searcher, attrition
+        read_infos,
+        _worker_config,  # ty: ignore[invalid-argument-type]  # Optional narrowed by earlier validation
+        _worker_motif_searcher,
+        attrition,
     )
     return seq, chunks, n_failed, n_missing, dict(attrition)
 
@@ -518,7 +524,7 @@ def _find_motif_positions(
     return find_focus_bases(
         read_id=read_info.read_id,
         sequence=_extraction_sequence(read_info, config),
-        alignment=alignment,
+        alignment=alignment,  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         motif_config=config.motif,
         motif_searcher=motif_searcher,
         kmer_context=config.chunk.kmer_context,
@@ -736,7 +742,7 @@ def _prepare_batch_rust_with_failures(
         kmer_levels = None
 
     # Call Rust: POD5 I/O + normalize + anchor + refine + features + chunk extraction
-    rust_result = _rs_extract_training_chunks(
+    rust_result = _rs_extract_training_chunks(  # ty: ignore[not-callable]  # extension function is bound when the Rust backend is selected
         pod5_path=str(config.pod5_path),
         read_ids=read_ids,
         sequences=sequences,

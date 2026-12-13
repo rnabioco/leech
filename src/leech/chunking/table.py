@@ -389,7 +389,7 @@ class ChunkTable(Sequence):
     def __len__(self) -> int:
         return self._n
 
-    def __getitem__(self, index: int) -> ChunkRow:
+    def __getitem__(self, index: int) -> ChunkRow:  # ty: ignore[incompatible-method-override]  # one-row view, not a Sequence: slices raise by design
         if isinstance(index, slice):
             raise TypeError("ChunkTable indexes one chunk at a time; use select() for subsets")
         if index < 0:

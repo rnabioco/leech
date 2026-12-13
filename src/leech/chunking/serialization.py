@@ -538,7 +538,7 @@ def iter_chunk_columns(chunks: list[dict]) -> Iterator[tuple[str, np.ndarray | l
     # times), so store them CSR-style: one flat values array plus row offsets.
     # An object array would be pickled, which costs a Python ndarray per chunk
     # on load and makes the member unstreamable (#211).
-    seq_to_sig_values_arr, seq_to_sig_offsets_arr = csr_from_object_rows(seq_to_sig_maps)
+    seq_to_sig_values_arr, seq_to_sig_offsets_arr = csr_from_object_rows(seq_to_sig_maps)  # ty: ignore[invalid-argument-type]  # list of per-row arrays; helper accepts any sequence of ndarrays
     del seq_to_sig_maps
     yield "seq_to_sig_values", seq_to_sig_values_arr
     del seq_to_sig_values_arr
@@ -1245,7 +1245,7 @@ def load_chunks(input_path: Path, *, defer: Collection[str] = ()) -> list[dict]:
             }
             if has_sig_kmer:
                 if seq_to_sig_offsets is not None:
-                    s2s = seq_to_sig_values[seq_to_sig_offsets[i] : seq_to_sig_offsets[i + 1]]
+                    s2s = seq_to_sig_values[seq_to_sig_offsets[i] : seq_to_sig_offsets[i + 1]]  # ty: ignore[not-subscriptable]  # seq_to_sig_maps is non-None whenever has_sig_kmer and offsets are absent
                 elif seq_to_sig_maps is not None:
                     s2s = seq_to_sig_maps[i]
                 else:

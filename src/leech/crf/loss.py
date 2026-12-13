@@ -206,7 +206,7 @@ class CtcCrfLoss(torch.nn.Module):
 
     def normalise(self, scores: Tensor) -> Tensor:
         """Subtract the full-lattice logZ, spread evenly across timesteps."""
-        return scores - logZ_full(scores, self.idx)[None, :, None] / scores.shape[0]
+        return scores - logZ_full(scores, self.idx)[None, :, None] / scores.shape[0]  # ty: ignore[invalid-argument-type]  # nn.Module __getattr__ widens the buffer to Tensor | Module
 
     def gather_target_scores(self, scores: Tensor, targets: Tensor) -> tuple[Tensor, Tensor]:
         """Pick out the stay/move scores along the target path.
@@ -258,7 +258,7 @@ class CtcCrfLoss(torch.nn.Module):
         stay, move = self.gather_target_scores(scores, targets)
         logz = logZ_target(stay, move, target_lengths + 1 - self.state_len)
         if normalise:
-            logz = logz - logZ_full(scores, self.idx)
+            logz = logz - logZ_full(scores, self.idx)  # ty: ignore[invalid-argument-type]  # nn.Module __getattr__ widens the buffer to Tensor | Module
         loss = -(logz / target_lengths)
         if reduction == "mean":
             return loss.mean()

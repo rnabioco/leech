@@ -755,7 +755,7 @@ def _merge_arrays_by_split(
 
         out_path = output_paths[sname]
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(out_path, **save_kwargs)
+        np.savez(out_path, **save_kwargs)  # ty: ignore[invalid-argument-type]  # **arrays splat matched against np.savez's allow_pickle parameter
         logger.info(f"Saved {n_chunks} {sname} chunks to {out_path}")
 
         save_kwargs.clear()

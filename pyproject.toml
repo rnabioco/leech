@@ -208,26 +208,42 @@ indent-style = "space"
 include = ["src/leech"]
 
 [tool.ty.rules]
-# Ignore PyTorch nn.Module attribute assignment false positives
-# PyTorch uses custom __setattr__ which ty doesn't understand
-missing-attribute = "ignore"
-import-not-found = "ignore"
-# Ignore false positives from PyTorch Dataset iteration and numpy arrays
-possibly-missing-attribute = "ignore"
+# Every rule is enabled (issue #290). The blanket ignores that used to live
+# here are gone: what remains is a narrow `# ty: ignore[rule]` with a reason
+# or a per-file override below.
+
+# Triton kernels: ty models `tl.constexpr` parameters and `@triton.jit`
+# objects as nominal types, so every launch grid and `constexpr` call site
+# reports a spurious mismatch ("JITFunction[...]" vs "JITFunction[...]").
+[[tool.ty.overrides]]
+include = ["src/leech/crf/_triton.py"]
+[tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
-incompatible-method-override = "ignore"
-not-subscriptable = "ignore"
-no-matching-overload = "ignore"
-# Union function call narrowing false positives (signal_refine.py core_func dispatch)
-too-many-positional-arguments = "ignore"
-missing-argument = "ignore"
-# pysam get_tag returns object; ty can't narrow to indexable
+
+# `leech_core` is a compiled PyO3 module that ships no .pyi stubs, so ty cannot
+# see the names `_rust_accel` imports from it. Scoped to this one file so a new
+# unresolved member anywhere else still fails; the surface is exercised by
+# tests/test_backend_parity.py and tests/test_rust_*.py.
+[[tool.ty.overrides]]
+include = ["src/leech/_rust_accel.py"]
+[tool.ty.overrides.rules]
+missing-module-member = "ignore"
+
+# `edlib` is an optional C extension (not a dependency); `crf/evaluate.py`
+# imports it under try/except ImportError and falls back to `_lev_py`.
+[[tool.ty.overrides]]
+include = ["src/leech/crf/evaluate.py"]
+[tool.ty.overrides.rules]
+import-not-found = "ignore"
+
+# Predict engine: optional paths/handles (`Path | None`, `AlignmentFile |
+# None`, the `model` union) are validated once in `predict()` and then flow
+# through ~20 helpers whose signatures take the narrowed type.
+[[tool.ty.overrides]]
+include = ["src/leech/inference/single.py"]
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
 not-callable = "ignore"
-# Stale `ty: ignore` comments that newer ty no longer needs. The rule was
-# renamed unused-type-ignore-comment -> unused-ignore-comment; keep both so
-# the pinned dev ty and CI's `uvx ty` (latest) both honor it.
-unused-type-ignore-comment = "ignore"
-unused-ignore-comment = "ignore"
 
 [tool.vulture]
 min_confidence = 80

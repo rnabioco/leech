@@ -104,7 +104,7 @@ class FocusPositions:
         found = []
         for arr in self._strand_arrays(coords.reference_name, strand):
             lo = np.searchsorted(arr, coords.reference_start, side="left")
-            hi = np.searchsorted(arr, coords.reference_end, side="left")
+            hi = np.searchsorted(arr, coords.reference_end, side="left")  # ty: ignore[no-matching-overload]  # numpy searchsorted stub rejects int scalar for v
             found.append(arr[lo:hi])
         return np.unique(np.concatenate(found)) if found else np.empty(0, dtype=np.int64)
 

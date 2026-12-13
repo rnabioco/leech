@@ -279,7 +279,7 @@ def spawn(
     """
     import torch.multiprocessing as mp
 
-    mp.spawn(  # ty: ignore[no-matching-overload]
+    mp.spawn(
         _worker_entry,
         args=(entry, kwargs, nprocs, backend, _free_port()),
         nprocs=nprocs,

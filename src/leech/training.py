@@ -564,7 +564,7 @@ def train_signal_classifier(
     )
     val_loader = (
         # dataloader-workers: unresolved -- same legacy SignalCNN path.
-        DataLoader(SignalDataset(x_val, y_val), batch_size=batch_size, collate_fn=collate_fn)
+        DataLoader(SignalDataset(x_val, y_val), batch_size=batch_size, collate_fn=collate_fn)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         if x_val is not None
         else None
     )
@@ -1079,7 +1079,7 @@ class Trainer:
             return contextlib.nullcontext()
         stack = contextlib.ExitStack()
         for module in self._ddp_modules:
-            stack.enter_context(module.no_sync())
+            stack.enter_context(module.no_sync())  # ty: ignore[not-callable]  # module is a DDP/nn.Module wrapper; no_sync exists on DDP only
         return stack
 
     def _print(self, *args: Any, **kwargs: Any) -> None:
@@ -1133,7 +1133,9 @@ class Trainer:
         if self._checkpoint_metric == "val_acc":
             return val_acc
         return compute_parametric_metric(
-            self._last_val_labels, self._last_val_probs, self._checkpoint_metric
+            self._last_val_labels,  # ty: ignore[invalid-argument-type]  # Optional narrowed by earlier validation
+            self._last_val_probs,  # ty: ignore[invalid-argument-type]  # Optional narrowed by earlier validation
+            self._checkpoint_metric,
         )
 
     def _resume_from_checkpoint(self, checkpoint_path: Path) -> None:
@@ -1954,10 +1956,10 @@ class Trainer:
                     ):
                         old_lr = self.optimizer.param_groups[0]["lr"]
                         if self.scheduler_type == "reduce_on_plateau":
-                            self.scheduler.step(-current_value)
+                            self.scheduler.step(-current_value)  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
                         else:
                             # Epoch-based schedulers (cosine, etc.)
-                            self.scheduler.step()
+                            self.scheduler.step()  # ty: ignore[missing-argument]  # plateau scheduler branch is guarded by scheduler_type
                         new_lr = self.optimizer.param_groups[0]["lr"]
                         if new_lr != old_lr:
                             logger.info(f"LR reduced: {old_lr:.6f} -> {new_lr:.6f}")
@@ -3488,7 +3490,7 @@ def train_model(
     # doesn't describe, plus num_out, which may have been auto-detected from
     # the data above and so can differ from cfg.num_out.
     trainer = Trainer(
-        model=model,
+        model=model,  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
         model_type=model_name,
         train_loader=train_loader,
         val_loader=val_loader,

@@ -15,6 +15,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from rich.table import Table
@@ -429,7 +430,7 @@ def run_grid_search(config: GridSearchConfig) -> Path:
     summary_path = config.output_dir / "grid_summary.csv"
 
     # Build grid point argument dicts
-    grid_args = []
+    grid_args: list[dict[str, Any]] = []
     for left, right, dwoff in grid_points:
         if len(dwell_offsets) > 1 or dwell_offsets != [0]:
             grid_output_dir = config.output_dir / f"left_{left}_right_{right}_dwoff_{dwoff}"

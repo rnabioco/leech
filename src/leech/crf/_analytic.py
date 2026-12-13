@@ -140,7 +140,7 @@ class _FullLogZ(torch.autograd.Function):
         return logz
 
     @staticmethod
-    def backward(ctx, grad: Tensor):
+    def backward(ctx, grad: Tensor):  # ty: ignore[incompatible-method-override]  # autograd.Function.backward takes *grad_outputs; ctx is untyped
         (post,) = ctx.saved_tensors
         g = post * grad.reshape(1, -1, 1, 1)
         return g.reshape(ctx.shape), None, None, None
@@ -197,7 +197,7 @@ class _TargetLogZ(torch.autograd.Function):
         return logz
 
     @staticmethod
-    def backward(ctx, grad: Tensor):
+    def backward(ctx, grad: Tensor):  # ty: ignore[incompatible-method-override]  # autograd.Function.backward takes *grad_outputs; ctx is untyped
         sp, mp = ctx.saved_tensors
         g = grad.reshape(1, -1, 1)
         return sp * g, mp * g, None

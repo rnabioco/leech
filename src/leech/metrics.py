@@ -92,9 +92,9 @@ def sweep_thresholds(y_true: np.ndarray, y_prob: np.ndarray) -> dict:
 
     return {
         "prevalence": pos / y_true.size,
-        "at_youden": _at(np.argmax(youden)),
-        "at_mcc": _at(np.argmax(mcc)),
-        "at_f1": _at(np.argmax(f1)),
+        "at_youden": _at(np.argmax(youden)),  # ty: ignore[invalid-argument-type]  # numpy integer scalar passed where int is expected
+        "at_mcc": _at(np.argmax(mcc)),  # ty: ignore[invalid-argument-type]  # numpy integer scalar passed where int is expected
+        "at_f1": _at(np.argmax(f1)),  # ty: ignore[invalid-argument-type]  # numpy integer scalar passed where int is expected
     }
 
 
@@ -225,9 +225,9 @@ def compute_parametric_metric(y_true: np.ndarray, y_prob: np.ndarray, metric: st
     """
     kind, param = parse_selection_metric(metric)
     if kind == "tpr_at_fpr":
-        return tpr_at_fpr(y_true, y_prob, param)
+        return tpr_at_fpr(y_true, y_prob, param)  # ty: ignore[invalid-argument-type]  # numpy integer scalar passed where int is expected
     if kind == "callable_at_precision":
-        return callable_at_precision(y_true, y_prob, param)
+        return callable_at_precision(y_true, y_prob, param)  # ty: ignore[invalid-argument-type]  # numpy integer scalar passed where int is expected
     raise ValueError(f"{metric!r} is not a parametric selection metric")
 
 

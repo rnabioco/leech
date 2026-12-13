@@ -9,6 +9,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pysam
 
@@ -108,7 +109,7 @@ def _read_cl_tag(aln: pysam.AlignedSegment) -> int | None:
     """
     for tag_name in ("CL", "cl"):
         try:
-            cl_tag = aln.get_tag(tag_name)
+            cl_tag: Any = aln.get_tag(tag_name)
         except KeyError:
             continue
         try:
@@ -290,7 +291,7 @@ class ReadInfo:
 
         # Extract move table data
         # mv_tag is an array: [stride, move1, move2, ...]
-        mv_tag = aln.get_tag("mv")
+        mv_tag: Any = aln.get_tag("mv")
         # Type narrowing: we know mv_tag is array-like
         assert hasattr(mv_tag, "__getitem__"), "mv tag must be indexable"
         self.stride = int(mv_tag[0])

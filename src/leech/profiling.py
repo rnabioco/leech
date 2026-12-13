@@ -366,7 +366,7 @@ def benchmark_training(
 
     return BenchmarkReport(
         num_steps=num_steps,
-        batch_size=batch_size or 0,
+        batch_size=batch_size or 0,  # ty: ignore[invalid-argument-type]  # getattr result is untyped
         device=str(dev),
         mixed_precision=mixed_precision,
         num_workers=loader_kwargs["num_workers"],
