@@ -62,6 +62,64 @@ def read_run_metadata(pod5_path: Path) -> RunMetadata:
     return meta
 
 
+def read_basecaller_provenance(bam_path: Path) -> dict[str, list[str]]:
+    """What the BAM header says produced the basecalls (issue #399).
+
+    ``models`` are the ``name@version`` strings :func:`read_basecaller_models`
+    reads (the version is part of dorado's model identifier); ``dorado_versions``
+    are the ``VN`` of dorado ``@PG`` lines, kept separately because a binary
+    bump with the same model is a different basecall. Empty lists mean the
+    header does not say -- unknown, never guessed.
+    """
+    import pysam
+
+    versions: set[str] = set()
+    try:
+        with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False) as bam:
+            for pg in bam.header.to_dict().get("PG", []):
+                if "dorado" in str(pg.get("PN", "")).lower() and pg.get("VN"):
+                    versions.add(str(pg["VN"]))
+    except Exception as e:
+        logger.debug("could not read the BAM header of %s: %s", bam_path, e)
+    return {
+        "models": sorted(read_basecaller_models(bam_path)),
+        "dorado_versions": sorted(versions),
+    }
+
+
+def check_basecaller_provenance(
+    trained: dict | None, bam_path: Path, *, strict: bool = False
+) -> None:
+    """Compare the basecaller a model trained on with the one behind ``bam_path``.
+
+    A mismatch (or either side being unrecorded) warns; with ``strict`` it
+    raises ``ValueError`` -- a basecaller bump moved AUROC and flipped calls in a
+    sibling repo's measurement, so predicting across one is a decision, not a
+    default. Models are compared as sets of ``name@version`` strings.
+    """
+    trained_models = set((trained or {}).get("models") or [])
+    predict_models = set(read_basecaller_models(bam_path))
+    if not trained_models or not predict_models:
+        side = "the model" if not trained_models else "the BAM header"
+        msg = (
+            f"Basecaller provenance is unknown ({side} records no basecaller model), so it "
+            "cannot be checked against the training data's."
+        )
+        if strict:
+            raise ValueError(msg + " (--strict-provenance)")
+        logger.info(msg)
+        return
+    if trained_models != predict_models:
+        msg = (
+            f"Basecaller mismatch: the model was trained on {sorted(trained_models)} but "
+            f"{bam_path} was basecalled with {sorted(predict_models)}. Scores and calibrated "
+            "thresholds are not guaranteed to transfer across basecaller versions."
+        )
+        if strict:
+            raise ValueError(msg + " Refusing under --strict-provenance.")
+        logger.warning(msg)
+
+
 def read_basecaller_models(bam_path: Path) -> set[str]:
     """Basecaller model names in the BAM header (``@RG DS`` and ``@PG CL``)."""
     import pysam

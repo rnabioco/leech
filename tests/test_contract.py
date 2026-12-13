@@ -241,6 +241,7 @@ def test_train_config_carries_the_contract_and_chemistry(temp_chunks_file, tmp_p
     sidecar = {
         **RNA,
         "feature_channels": ["dwell", "dwell_log", "level_mean", "level_median", "level_std"],
+        "basecaller": {"models": ["rna004_130bps_sup@v5.0.0"], "dorado_versions": ["0.9.1"]},
     }
     (temp_chunks_file.parent / "prepare_config.json").write_text(json.dumps(sidecar))
     out = tmp_path / "run"
@@ -258,6 +259,7 @@ def test_train_config_carries_the_contract_and_chemistry(temp_chunks_file, tmp_p
     )
     config = json.loads((out / "config.json").read_text())
     assert config["chemistry"] == "rna004"
+    assert config["basecaller"]["models"] == ["rna004_130bps_sup@v5.0.0"]
     for key in CONTRACT_KEYS:
         if key == "refine_revision":
             # Copied from the corpus, never stamped: this sidecar has none, so

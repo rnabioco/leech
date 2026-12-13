@@ -3388,6 +3388,9 @@ def train_model(
         # from the prepare sidecar so a checkpoint states whether the window
         # it trained on reached the label-defining sequence. null = undeclared.
         "label_divergence": prepare_metadata.get("label_divergence"),
+        # Basecaller model(s)/dorado version(s) behind the training BAM (#399);
+        # null on corpora prepared before it was recorded. `predict` checks it.
+        "basecaller": prepare_metadata.get("basecaller"),
         # The recorded feature-channel list (issue #358), auto-carried from
         # the prepare sidecar so `leech predict` extracts exactly the rows
         # this checkpoint was trained on. A config lacking the key (a

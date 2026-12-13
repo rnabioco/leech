@@ -80,6 +80,15 @@
 │                                                                    must match the model's        │
 │                                                                    recorded sha256 or predict    │
 │                                                                    refuses to run. (FILE)        │
+│         --strict-provenance                                        Refuse to predict when the    │
+│                                                                    BAM's basecaller              │
+│                                                                    model/version differs from    │
+│                                                                    the one the model was         │
+│                                                                    trained on (or either is      │
+│                                                                    unrecorded). Without it a     │
+│                                                                    mismatch only warns. Applies  │
+│                                                                    to --model, --pair and        │
+│                                                                    multiclass bundles.           │
 │         --anchor                      [basecall|reference]         Anchor mode: "reference"      │
 │                                                                    (default) uses ref sequence   │
 │                                                                    + ref->signal mapping via     │
