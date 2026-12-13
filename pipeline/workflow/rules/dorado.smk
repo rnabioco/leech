@@ -235,6 +235,11 @@ rule align_rebasecalled:
     The --MD flag writes the MD tag: leech anchors chunks to the reference
     through it (or an indexed FASTA), and a read with neither is skipped, never
     silently re-anchored to the basecall (rnabioco/leech#514).
+
+    The same command serves DNA (`chemistry: dna-r10`): `map-ont` is the R10.4.1
+    preset, and minimap2 writes a reverse-strand hit with SEQ and MD
+    reference-forward while `-y` carries `mv`/`ns` over in read order -- leech
+    orients the two back together (`--strand both`, rnabioco/leech#514 S8).
     """
     input:
         bam=rules.rebasecall.output.bam,

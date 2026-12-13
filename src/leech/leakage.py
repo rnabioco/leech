@@ -390,8 +390,11 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     ``--feature-start``/``--feature-end``, ``--kmer-context`` or
     ``--mask-seq-side``, so the library defaults assumed here are exactly what
     the jobs run with; if a rule starts forwarding one, thread it through here
-    too. The k-mer lookahead is the bundled table's, which every prepare job
-    uses because the pipeline passes no ``--kmer-table``.
+    too. The k-mer lookahead and the rate floor are the ones the prepare jobs
+    resolve from the forwarded ``chemistry`` / ``kmer_table`` /
+    ``kmer_center_idx`` / ``min_samples_per_base`` keys (issue #514 S12); a
+    chemistry with no measured rate floor (``dna-r10``) needs
+    ``min_samples_per_base`` set, as ``data prepare`` does.
     """
     position = pipeline_position(config)
     if position is None:
@@ -402,7 +405,16 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     channels = config.get("feature_channels")
     if isinstance(channels, str):
         channels = [c.strip() for c in channels.split(",") if c.strip()]
-    lookahead = bundled_lookahead()
+    from leech.chemistry import pipeline_rate_floor, pipeline_refiner_lookahead
+
+    lookahead = pipeline_refiner_lookahead(config)
+    rate_floor = pipeline_rate_floor(config)
+    if rate_floor is None:
+        raise ValueError(
+            f"chemistry {config.get('chemistry')!r} has no measured translocation-rate floor, "
+            "and the label-divergence guard needs one to bound a sample-defined window's "
+            "reach. Set min_samples_per_base in the config (rnabioco/leech#514 S7)."
+        )
 
     contexts: list[tuple[str, tuple[int, int], Any]] = []
     chunk_context = config.get("chunk_context") or DEFAULT_SIGNAL_CONTEXT
@@ -424,6 +436,7 @@ def preflight(config: Mapping[str, Any]) -> list[dict[str, Any]]:
                 motif_offset=motif_offset,
                 allow_override=override,
                 lookahead=lookahead,
+                rate_floor=rate_floor,
                 feature_channels=chans,
                 signal_context=ctx,
                 error_prefix=f"[{name} = {list(ctx)}] ",

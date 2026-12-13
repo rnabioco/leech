@@ -140,8 +140,22 @@ require_query_mapping: false
 # Sequencing chemistry (rnabioco/leech#148): rna004 | dna-r10 | custom.
 # Sets signal reversal and signal-map refinement together. Unset keeps the
 # historical direct-RNA behaviour (reversed signal, bundled RNA004 level table)
-# and `data prepare` warns that it is assuming it. DNA runs MUST set dna-r10.
+# and `data prepare` warns that it is assuming it. DNA runs MUST set dna-r10;
+# see config/samples-dna-r10.yaml for a complete DNA overlay. Checked when the
+# workflow is parsed: a DNA `base_calling_model` with no chemistry, or one
+# that contradicts the chemistry, is refused before any job (#514 S12).
 # chemistry: rna004
+# Forwarded to every `data prepare` rule when set; null/absent lets the
+# chemistry decide, exactly as on the command line (#514 S12):
+#   strand: null                # forward | both (dna-r10 default: both; needs
+#                               # motif_reference: bam)
+#   kmer_table: null            # level table path (default: the chemistry's)
+#   kmer_center_idx: null       # 0-based center (default: per chemistry)
+#   min_samples_per_base: null  # rate floor; REQUIRED for dna-r10 when
+#                               # label_divergence_position is set
+#   max_samples_per_base: null
+#   focus_positions: null       # BED of sites (#514 S9)
+#   max_chunks_per_read: null   # default per chemistry; 0 = no cap
 # Label divergence (rnabioco/leech#402) -- REQUIRED, deliberately not set here.
 # Where the label-defining sequence starts, counted from the first base of
 # `motif` (0-based). Set it in your own config / samples file:

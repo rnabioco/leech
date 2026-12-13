@@ -1,0 +1,3 @@
+# DNA 5mC vs unmodified comparison for the R10.4.1 example
+# (config/samples-dna-r10.yaml). Format: meta_label1	label_set1	meta_label2	label_set2
+methylated	5mC	unmodified	unmodified
