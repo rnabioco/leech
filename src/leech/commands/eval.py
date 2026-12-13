@@ -23,6 +23,7 @@ def handle_test(
     emit_scores: Path | None = None,
     mixed_precision: bool = False,
     no_compile: bool = False,
+    group_by: str | None = None,
 ) -> None:
     """
     Handle the test command logic.
@@ -38,6 +39,7 @@ def handle_test(
         mixed_precision: Autocast the forward pass on CUDA. Off by default so
             this matches `predict`, which never autocasts (#264).
         no_compile: Disable torch.compile (same gate `predict` uses).
+        group_by: Also report metrics per value of this corpus column.
     """
     from leech.evaluation import evaluate_model
 
@@ -55,6 +57,7 @@ def handle_test(
         emit_scores=emit_scores,
         mixed_precision=mixed_precision,
         no_compile=no_compile,
+        group_by=group_by,
     )
 
     console.print("[bold green]Testing complete![/bold green]")

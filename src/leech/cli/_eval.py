@@ -80,6 +80,16 @@ def eval():
     default=False,
     help="Disable torch.compile (same auto-skip-below-threshold gate as predict).",
 )
+@click.option(
+    "--group-by",
+    type=click.Choice(["reference_name", "source_group"]),
+    default=None,
+    help=(
+        "Also report metrics per value of this corpus column, under "
+        "'group_stratified' in the metrics JSON. Errors if the test corpus lacks "
+        "the column."
+    ),
+)
 def test(
     model,
     test_data,
@@ -90,6 +100,7 @@ def test(
     emit_scores,
     mixed_precision,
     no_compile,
+    group_by,
 ):
     """Test a trained model on a holdout test set."""
     from leech.commands.eval import handle_test
@@ -104,4 +115,5 @@ def test(
         emit_scores=emit_scores,
         mixed_precision=mixed_precision,
         no_compile=no_compile,
+        group_by=group_by,
     )

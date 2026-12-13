@@ -19,8 +19,10 @@ import leech.dataset as dataset
 from leech.constants import AUTO_DATALOADER_WORKERS
 from leech.dataset import resolve_dataloader_workers, resolve_val_dataloader_workers
 from leech.evaluation import (
+    _group_metrics,
     _junction_stratified_binary_metrics,
     _junction_stratified_multiclass_metrics,
+    _read_group_column,
     _read_junction_indels,
     _save_scores,
 )
@@ -744,3 +746,91 @@ class TestRunStratifiedMetrics:
         assert strata["within_run"]["n"] == 2
         assert strata["cross_run"]["accuracy"] == 0.5
         assert strata["within_run"]["accuracy"] == 1.0
+
+
+class TestGroupBy:
+    """`eval test --group-by reference_name` (issue #401)."""
+
+    def test_binary_group_metrics_report_each_reference(self):
+        groups = np.array(["trna-a", "trna-a", "trna-b", "trna-b"])
+        out = _group_metrics(groups, LABELS, np.array([0, 1, 0, 0]), PROBS)
+
+        assert set(out) == {"trna-a", "trna-b"}
+        assert out["trna-a"]["n"] == 2
+        assert out["trna-a"]["accuracy"] == 1.0
+        assert out["trna-b"]["accuracy"] == 0.5
+        assert out["trna-a"]["positive_fraction"] == 0.5
+
+    def test_single_class_group_reports_accuracy_without_raising(self):
+        """A reference whose chunks are all one class cannot have an AUROC."""
+        groups = np.array(["a", "a", "b", "b"])
+        labels = np.array([1, 1, 0, 1])
+        out = _group_metrics(groups, labels, np.array([1, 1, 0, 1]), np.array([0.9, 0.8, 0.1, 0.7]))
+
+        assert out["a"]["n"] == 2
+        assert "auroc" not in out["a"]
+        assert out["b"]["n"] == 2
+        assert set(out["b"]) > set(out["a"])  # both classes present -> full metric set
+
+    def test_multiclass_group_metrics_have_accuracy_and_macro_f1(self):
+        groups = np.array(["a", "a", "b"])
+        out = _group_metrics(groups, np.array([0, 1, 2]), np.array([0, 1, 1]), None)
+
+        assert out["a"]["accuracy"] == 1.0
+        assert out["b"]["accuracy"] == 0.0
+        assert "macro_f1" in out["a"]
+
+    def test_missing_column_raises_rather_than_omitting_the_table(self, tmp_path):
+        path = tmp_path / "old.npz"
+        np.savez(path, labels=np.zeros(3))
+
+        with pytest.raises(ValueError, match="no 'reference_names' column"):
+            _read_group_column(path, "reference_name", 3)
+
+    def test_length_mismatch_raises(self, tmp_path):
+        path = tmp_path / "c.npz"
+        np.savez(path, reference_names=np.array(["a", "b"]))
+
+        with pytest.raises(ValueError, match="holds 2"):
+            _read_group_column(path, "reference_name", 3)
+
+    def test_evaluate_model_attaches_group_stratified_only_when_asked(
+        self, sample_chunks, tmp_path
+    ):
+        from leech.chunking.serialization import save_chunks
+        from leech.evaluation import evaluate_model
+        from leech.training import train_model
+
+        for i, chunk in enumerate(sample_chunks):
+            chunk["reference_name"] = "tRNA-Ala" if i % 2 else "tRNA-Gly"
+        data = tmp_path / "chunks.npz"
+        save_chunks(sample_chunks, data)
+        model_dir = tmp_path / "model"
+        train_model(
+            train_data_path=data,
+            val_data_path=None,
+            model_name="ConvLSTMDwell",
+            output_dir=model_dir,
+            epochs=1,
+            batch_size=2,
+            device="cpu",
+            motif="CCAGGC",
+            seed=42,
+        )
+
+        plain = evaluate_model(model_dir, data, tmp_path / "plain.json", device="cpu", batch_size=2)
+        grouped = evaluate_model(
+            model_dir,
+            data,
+            tmp_path / "grouped.json",
+            device="cpu",
+            batch_size=2,
+            group_by="reference_name",
+        )
+
+        assert "group_stratified" not in plain
+        strat = grouped["group_stratified"]
+        assert strat["group_by"] == "reference_name"
+        assert set(strat["groups"]) == {"tRNA-Ala", "tRNA-Gly"}
+        assert sum(g["n"] for g in strat["groups"].values()) == len(sample_chunks)
+        assert "group_stratified" in json.loads((tmp_path / "grouped.json").read_text())

@@ -733,6 +733,7 @@ leech eval test --model FILE --test-data FILES --output FILE [OPTIONS]
 | `--device STR` | auto | `cuda` or `cpu` |
 | `--num-workers INT` | `0` (auto) | DataLoader workers; auto is 8 on GPU (capped by the job's CPU allocation) and 0 on CPU |
 | `--emit-scores PATH` | *(off)* | Also write per-chunk `read_ids`, `labels`, `probs` to an `.npz` |
+| `--group-by reference_name\|source_group` | *(off)* | Also report `n`, accuracy and (binary, when both classes are present) the full metric set per value of that test-corpus column, under `group_stratified` in the metrics JSON. Errors if the corpus lacks the column |
 
 !!! note "Why `--num-workers` matters on a GPU"
 
