@@ -180,9 +180,12 @@ Pair names must match exactly (case-sensitive).
 
 ### Wrong predictions on RNA data
 
-If predictions seem random, check signal orientation. Direct RNA data
-needs signal reversal (the default). If you're running on DNA data, use
-`--no-reverse-signal`.
+If predictions seem random, check the chemistry. Direct RNA data needs
+signal reversal (the default); DNA needs `--chemistry dna-r10` at `data
+prepare`, which also sets the level table and both-strand handling (see
+[Training on DNA](guides/dna-training.md)). `leech predict` takes orientation
+from the model, so a wrong one has to be fixed by re-preparing and retraining,
+not with a predict flag.
 
 ### Models or corpora from before escapepod 0.36.0
 

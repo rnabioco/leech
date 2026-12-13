@@ -408,5 +408,20 @@
 │                                                                     alongside it as              │
 │                                                                     corpus_feature_channels,     │
 │                                                                     for provenance. (TEXT)       │
+│         --mod-code                    TEXT                          SAM modification code the    │
+│                                                                     positive class means (one    │
+│                                                                     letter such as 'm', or a     │
+│                                                                     ChEBI number), recorded in   │
+│                                                                     config.json. With            │
+│                                                                     --mod-base, 'leech predict'  │
+│                                                                     then writes standard MM/ML   │
+│                                                                     tags for this model (binary  │
+│                                                                     models only). Unset: only    │
+│                                                                     leech's own MP/lm tags.      │
+│                                                                     (TEXT)                       │
+│         --mod-base                    [a|c|g|t|u]                   Canonical base --mod-code    │
+│                                                                     modifies (e.g. C for 5mC).   │
+│                                                                     Must fit the motif's focus   │
+│                                                                     base. (a|c|g|t|u)            │
 │     -h  --help                                                      Show this message and exit.  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

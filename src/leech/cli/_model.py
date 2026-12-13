@@ -394,6 +394,23 @@ def train_crf(corpus, output_dir, arch_config, **options):
         "it as corpus_feature_channels, for provenance."
     ),
 )
+@click.option(
+    "--mod-code",
+    type=str,
+    default=None,
+    help=(
+        "SAM modification code the positive class means (one letter such as 'm', or a "
+        "ChEBI number), recorded in config.json. With --mod-base, 'leech predict' then "
+        "writes standard MM/ML tags for this model (binary models only). Unset: only "
+        "leech's own MP/lm tags."
+    ),
+)
+@click.option(
+    "--mod-base",
+    type=click.Choice(["A", "C", "G", "T", "U"], case_sensitive=False),
+    default=None,
+    help="Canonical base --mod-code modifies (e.g. C for 5mC). Must fit the motif's focus base.",
+)
 def train(
     train_data,
     val_data,
@@ -457,6 +474,8 @@ def train(
     checkpoint_metric,
     standardize_features,
     feature_channels,
+    mod_code,
+    mod_base,
 ):
     """Train a model on prepared data."""
     from leech.commands.train import handle_train
@@ -545,6 +564,8 @@ def train(
         checkpoint_metric=checkpoint_metric,
         standardize_features=standardize_features,
         feature_channels=parsed_feature_channels,
+        mod_code=mod_code,
+        mod_base=mod_base,
     )
 
 

@@ -1148,6 +1148,7 @@ src/leech/           # Main package source
 │   ├── release_model.py  # model release/list/fetch handlers
 │   └── train_crf.py # CTC-CRF train-crf handler
 ├── confounds.py     # Confound mappings for adversarial training
+├── modbase.py       # Standard SAM MM/ML/MN writer for models that declare a mod code (torch-free)
 ├── leakage.py       # Label-divergence guard: reach table, prepare check, pipeline pre-flight (torch-free)
 ├── context_grid.py  # Context-grid parsing shared with gridsearch (torch-free)
 ├── io/              # Input/output operations

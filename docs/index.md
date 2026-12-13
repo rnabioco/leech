@@ -24,7 +24,9 @@ Development and validation used tRNA aminoacylation ("charging") state and
 amino acid identity classification from direct RNA sequencing as the driving
 example -- it shows up throughout the docs and the bundled Snakemake
 pipeline -- but nothing in the feature extraction, model, or CLI is specific
-to that assay: motifs, labels, and classes are all user-defined.
+to that assay: motifs, labels, and classes are all user-defined. Direct RNA
+(RNA004) and DNA (R10.4.1) are both supported, declared with `--chemistry`;
+see [Training on DNA](guides/dna-training.md) for a modified-base example.
 
 ## Install
 

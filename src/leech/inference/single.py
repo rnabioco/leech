@@ -22,6 +22,7 @@ from leech.inference.helpers import (
     InferenceConfigError,
     InferenceDwellTemplate,
     InferenceSpec,
+    ModTagWriter,
     _run_batch,
     _run_batch_multiclass,
     _write_mega_batch_predictions,
@@ -496,6 +497,13 @@ def run_inference(
         ),
         base_dir=model_dir,
     )
+    # Standard MM/ML only when the model declares what its positive class means
+    # as a SAM modification (#514 S13, D10); MP/lm are written either way.
+    mod_tags = ModTagWriter.for_spec(spec)
+    if mod_tags is not None:
+        logger.info(
+            f"Writing MM/ML for {mod_tags.mod_base}+{mod_tags.mod_code} (declared by the model)"
+        )
     # Strand policy is the model's (issue #514 S8b): a "both" model sees
     # reverse-strand alignments, oriented into read order on every extraction
     # path; a "forward" one (and every checkpoint predating S8) never does.
@@ -888,6 +896,7 @@ def run_inference(
                             min_confidence,
                             min_margin,
                             abstain_on_junction_indel,
+                            mod_tags=mod_tags,
                         )
                     total_reads += len(aln_batch)
                     total_predictions += batch_preds
@@ -1249,6 +1258,7 @@ def run_inference(
                     min_confidence,
                     min_margin,
                     abstain_on_junction_indel,
+                    mod_tags=mod_tags,
                 )
             total_reads += len(aln_batch_to_write)
             total_predictions += batch_preds
@@ -1522,6 +1532,8 @@ def run_inference(
         tsv_writer.close()
     if bam_out is not None:
         bam_out.close()
+        if mod_tags is not None:
+            mod_tags.log_summary()
 
     logger.info("Inference complete!")
     logger.info(f"Reads processed: {total_reads}")

@@ -377,6 +377,11 @@ class TrainConfig:
     label_smoothing: float = 0.0
     mixed_precision: bool = False
     checkpoint_metric: str = "auto"
+    #: SAM modified-base declaration (#514 S13): the mod code the positive
+    #: class means and the canonical base it modifies. Both or neither;
+    #: recorded in config.json, where predict reads them to write MM/ML.
+    mod_code: str | None = None
+    mod_base: str | None = None
     num_out: int = 1
     signal_mode: str = "both"
     # Per-channel feature standardization: compute corpus-wide mean/std once

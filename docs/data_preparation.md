@@ -195,7 +195,8 @@ leech data prepare \
 
 By default, leech reverses the raw signal for direct RNA sequencing. POD5
 files store RNA signal in 3'->5' order, but the basecaller (and therefore the
-move table) operates 5'->3'. Leech reverses to match.
+move table) operates 5'->3'. Leech reverses to match. DNA is not reversed;
+[Training on DNA](guides/dna-training.md) walks through a full R10.4.1 run.
 
 Declare the chemistry instead of juggling flags. `--chemistry` sets reversal,
 refinement and the level table together, and is verified against the POD5 run

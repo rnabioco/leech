@@ -40,9 +40,11 @@ This document systematically documents the differences between [Remora](https://
 | **Signal norm** | DAC -> pA -> median-MAD on pA (or pa_scaling from basecaller) | median-MAD on raw DACs |
 | **Signal trimming** | Trim to reference-aligned region only | Full read signal |
 | **Reference anchoring** | Default: uses ref sequence + ref->signal mapping via CIGAR | Default `--anchor reference`: uses ref sequence + ref->signal mapping via CIGAR (matches Remora); `--anchor basecall` available |
-| **Signal map refinement** | Viterbi/dwell-penalty refinement of base boundaries with kmer level tables | None (uses raw move table boundaries) |
+| **Signal map refinement** | Viterbi/dwell-penalty refinement of base boundaries with kmer level tables | The same refinement through escapepod, on by default with the chemistry's bundled table (RNA004, or R10.4.1 DNA at its dominant base); `--no-refine-signal-map` uses the raw move-table boundaries |
 | **Seq encoding** | Signal-level kmer only (36 channels for 9-mer) | Signal-level kmer (default) + base_onehot fallback |
 | **Chunk context** | Signal-level (raw samples around focus base) | Signal-level (configurable left/right context) |
+| **Strands** | Both, oriented into read order | Both under `--strand both` (the `dna-r10` default; one function orients SEQ, CIGAR and reference together); `forward` excludes reverse-strand alignments (the RNA default) |
+| **Output** | `MM`/`ML` modified-base tags | `MP`/`lm` per-site tags, plus standard `MM`/`ML`/`MN` when the model declares a mod code (`model train --mod-code/--mod-base`) |
 
 ## Signal Normalization Analysis
 

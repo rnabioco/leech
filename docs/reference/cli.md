@@ -104,7 +104,7 @@ whenever the test corpus carries the field.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--refine-signal-map / --no-refine-signal-map` | enabled | Refine move-table base boundaries against expected k-mer levels. Use `--no-refine-signal-map` for DNA. |
+| `--refine-signal-map / --no-refine-signal-map` | enabled | Refine move-table base boundaries against expected k-mer levels. Set by `--chemistry` with its level table; see [Training on DNA](../guides/dna-training.md). |
 | `--kmer-table FILE` | *(bundled)* | K-mer level table; defaults to the table shipped with leech (RNA004 only). Its sha256 is recorded in `prepare_config.json` |
 | *(automatic)* | | The BAM header's basecaller model(s) (`name@version`) and dorado version(s) are recorded in `prepare_config.json` as `basecaller` (`models`, `dorado_versions`; empty = the header does not say) and carried into the trained model's `config.json` |
 | `--kmer-center-idx INT` | `k // 2` (4 for a 9-mer) | 0-based position within the table's k-mer that its level is attributed to. Resolved once in Python and passed to both backends; recorded in `prepare_config.json`. A table that is not a full `4**k` table, or an out-of-range index, raises |
@@ -366,6 +366,7 @@ from a fresh optimizer and logs a warning. It has no effect on
 | `--strict-window / --no-strict-window` | disabled | Raise instead of zero-padding when the signal crop window (`left_context`/`right_context`, e.g. via `--model-config`) extends outside the stored chunk. Default logs one warning per dataset the first time it happens rather than silently training on zero-padded samples |
 | `--signal-dtype [float32\|float16]` | `float32` | Resident dtype of the training signal tensor (issue #448, ADR 0006 section 2). `float16` halves the largest in-memory tensor, which every `--gpus` rank holds its own copy of. Only the *stored* dtype changes: the signal is rounded to fp16 once at load and cast back to float32 right after the batch gather, before time-stretch/augmentation/the model, so the `signal_residual` and `--seq-encoding` paths are unaffected apart from fp16 rounding (~1e-3 relative on median-MAD-normalized signal). Recorded as `signal_dtype` in `config.json`; `--resume` across a change is refused. The accuracy impact is not yet validated on the production corpus, so the default stays `float32` |
 | `--feature-channels LIST` | *(every corpus row)* | Comma-separated feature-channel names selecting and ordering a SUBSET of the training corpus's recorded `feature_channels` (channel ablation) -- e.g. `dwell,dwell_log,level_mean`. Lets a corpus prepared once with `data prepare --feature-channels all` be trained on different channel subsets without re-preparing. Every requested name must be in the corpus's recorded list (`prepare_config.json`, or the historical twelve if absent); an unknown or absent one is refused before training starts, naming the missing channels and the corpus's list. Applied identically to `--val-data`. Default (unset): use every row the corpus has, exactly as before this flag existed. The checkpoint's `config.json` records the SELECTED list as `feature_channels` (what `leech predict` extracts) and the corpus's full list separately as `corpus_feature_channels`, for provenance |
+| `--mod-code STR` / `--mod-base [A\|C\|G\|T\|U]` | *(none)* | Declare what the positive class means as a SAM modification: a single-letter code (`m`, `h`, `a`, ...) or a ChEBI number, and the canonical base it modifies. Both or neither; binary models only; the base must fit the motif's focus base. Recorded in `config.json` as `mod_code`/`mod_canonical_base`; `leech predict` then writes standard `MM`/`ML`/`MN` tags (see [Training on DNA](../guides/dna-training.md#4-predict)) |
 
 **Output files:**
 
@@ -819,6 +820,15 @@ leech predict --pod5 FILE --bam FILE --output FILE (--model DIR | --bundle FILE 
 | `--min-confidence INT` | `0` | Confidence threshold in uint8 space (0-255). Reads below threshold are called `unc` (uncharged/unclassified). `0` = all reads called |
 | `--min-margin INT` | `0` | Margin threshold in uint8 space (0-255); margin = top probability minus runner-up. Reads below threshold are called `unc`. `0` = no margin filter |
 | `--abstain-on-junction-indel / --no-abstain-on-junction-indel` | disabled | Multiclass only: enforce `--min-margin` only on reads whose motif junction is disrupted (unmapped, or a nonzero CIGAR indel), calling them `unc` when the margin is also below threshold; reads with an intact junction bypass the margin check entirely. `junction_indel`/`junction_mapped` are always recorded (BAM `ji`/`jm` tags, or a TSV column) so the rule can be re-applied offline |
+
+**Binary-model output tags:** `MP:B:i` (focus-base positions) and `lm:B:C`
+(positive-class probability per site, `round(p * 255)`). When the model
+declares a modification (`model train --mod-code/--mod-base`), standard
+`MM:Z`/`ML:B:C`/`MN:i` are written as well, in original read orientation with
+`?`-mode skip counts and `ML = floor(p * 256)`. Existing `MM` entries for
+other modifications are kept. Sites that cannot be represented (a deleted
+reference base, a read base that is not the canonical base, a hard-clipped
+record) are left out and counted in the log. Bundles write `MP`/`lm` only.
 
 **Backend:**
 

@@ -33,6 +33,7 @@ uv run leech data prepare \
   --pod5 reads.pod5 \
   --bam alignments.bam \
   --output-dir chunks/ \
+  --chemistry rna004 \
   --motif CCAGGC \
   --motif-offset 2 \
   --label 1
@@ -43,6 +44,7 @@ uv run leech data prepare \
 - `--pod5`: Path to POD5 file with raw signal
 - `--bam`: Path to BAM file with alignments and move tables
 - `--output-dir`: Directory to save training chunks
+- `--chemistry`: How the data was sequenced: `rna004` (direct RNA) or `dna-r10` (R10.4.1 DNA). It sets signal orientation, the level table and strand handling together, and is checked against the data. For DNA, see [Training on DNA](../guides/dna-training.md)
 - `--motif`: Sequence motif to center on. There is no default; `CCAGGC` (tRNA 3' end) is only this tutorial's example, so substitute your own
 - `--motif-offset`: Position within motif to focus on (0-indexed)
 - `--label`: Label identifier for this sample (e.g., `Ala`, `charged`); a string, not necessarily 0/1
@@ -182,6 +184,7 @@ See the [CLI Reference](../reference/cli.md) for full bundle and inference optio
 - **[Data Preparation](../data_preparation.md)** — parallel processing, motif search, multi-sample merging
 - **[Understanding Move Tables](../guides/move-tables.md)** — how leech decodes the BAM `mv` tag into per-base dwell times
 - **[Dwell Time Features](../guides/dwell-features.md)** — the 9-channel feature set and model architecture
+- **[Training on DNA](../guides/dna-training.md)** — R10.4.1 modified-base calling end to end, with standard `MM`/`ML` output
 - **[Classification Tasks](../guides/classification-tasks.md)** — binary and multi-way classification strategies, worked through the tRNA charging/amino acid example
 - **[Grid Search](../grid-search/grid-search-usage.md)** — optimize signal context and hyperparameters
 - **[CLI Reference](../reference/cli.md)** — all commands including training improvements and bundle workflows

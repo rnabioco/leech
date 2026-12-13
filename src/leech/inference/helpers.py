@@ -7,7 +7,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +34,7 @@ from leech.constants import (
 from leech.features import encode_signal_kmer, encode_signal_kmer_batch, sequence_to_int
 from leech.io.orientation import orient_alignment
 from leech.io.reference import resolve_alignment_reference
+from leech.modbase import ModTagCounts, set_mod_tags
 from leech.model_loading import load_model_from_checkpoint, resolve_dwell_template_path
 from leech.models import requires_features as _requires_features
 from leech.models import wide_features as _wide_features
@@ -382,6 +383,12 @@ class InferenceSpec:
     #: Predict applies it -- there is no CLI flag to contradict it with.
     strand_policy: str
 
+    #: SAM modified-base declaration (#514 S13): the mod code the positive
+    #: class means and its canonical base, or both None. Set, predict writes
+    #: standard MM/ML for a binary model alongside MP/lm.
+    mod_code: str | None
+    mod_canonical_base: str | None
+
     # Output representation
     is_multiclass: bool
     num_out: int
@@ -654,6 +661,8 @@ class InferenceSpec:
             kmer_table_sha256=config.get("kmer_table_sha256"),
             reverse_signal=reverse_signal,
             strand_policy=_resolve_strand_policy(config, anchor),
+            mod_code=config.get("mod_code") or None,
+            mod_canonical_base=config.get("mod_canonical_base") or None,
             is_multiclass=num_out > 1,
             num_out=num_out,
             label_map=label_map,
@@ -1329,8 +1338,14 @@ def _write_mega_batch_predictions(
     min_confidence: int,
     min_margin: int,
     abstain_on_junction_indel: bool = False,
+    *,
+    mod_tags: "ModTagWriter | None" = None,
 ) -> int:
-    """Write predictions for a mega-batch of alignments. Returns prediction count."""
+    """Write predictions for a mega-batch of alignments. Returns prediction count.
+
+    ``mod_tags`` (binary models that declare a mod code, #514 S13) adds the
+    standard ``MM``/``ML``/``MN`` tags next to ``MP``/``lm``.
+    """
     n_preds = 0
     if is_multiclass:
         for aln in aln_batch:
@@ -1396,9 +1411,55 @@ def _write_mega_batch_predictions(
                 # samtools) misparse or reject it (issue #514 S8b). Standard
                 # MM/ML is written only when a model declares a mod code (S13).
                 aln.set_tag("lm", array.array("B", ml_scores))
+                if mod_tags is not None:
+                    mod_tags.write(aln, [(int(p[0]), float(p[1])) for p in preds])
                 n_preds += 1
             bam_out.write(aln)
     return n_preds
+
+
+@dataclass
+class ModTagWriter:
+    """Standard ``MM``/``ML`` for one predict run (#514 S13): the declaration and its counts."""
+
+    anchor: str
+    mod_code: str
+    mod_base: str
+    counts: ModTagCounts = field(default_factory=ModTagCounts)
+
+    @classmethod
+    def for_spec(cls, spec: InferenceSpec) -> "ModTagWriter | None":
+        """A writer when the model declares a modification, else ``None``.
+
+        A multiclass model never gets one: ``MM``/``ML`` here is one
+        probability per site, the positive class of a binary model.
+        """
+        if spec.is_multiclass or not (spec.mod_code and spec.mod_canonical_base):
+            return None
+        from leech.modbase import validate_mod_declaration
+
+        decl = validate_mod_declaration(
+            spec.mod_code,
+            spec.mod_canonical_base,
+            motif=spec.motif,
+            motif_offset=spec.motif_offset,
+            num_out=spec.num_out,
+        )
+        assert decl is not None
+        return cls(anchor=spec.anchor, mod_code=decl[0], mod_base=decl[1])
+
+    def write(self, aln: pysam.AlignedSegment, sites: list[tuple[int, float]]) -> None:
+        set_mod_tags(
+            aln,
+            sites,
+            anchor=self.anchor,
+            mod_code=self.mod_code,
+            mod_base=self.mod_base,
+            counts=self.counts,
+        )
+
+    def log_summary(self) -> None:
+        logger.info(self.counts.summary())
 
 
 class GpuBatchRunner:
