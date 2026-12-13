@@ -277,6 +277,91 @@ def _log_run_strata(strata: dict) -> None:
             )
 
 
+# `--group-by` choices -> the npz column that carries them (issue #401).
+GROUP_BY_COLUMNS = {"reference_name": "reference_names", "source_group": "source_groups"}
+
+
+def _read_group_column(test_data_path: Path, group_by: str, n: int) -> np.ndarray:
+    """The test corpus's grouping column for ``--group-by``, as strings.
+
+    Unlike the opportunistic stratifications above, this was asked for by name,
+    so an absent column or a length mismatch raises rather than degrading to
+    "no breakdown" -- a metrics file silently missing the requested table reads
+    as "nothing to report". Same row-order contract as :func:`_save_scores`.
+    """
+    if group_by not in GROUP_BY_COLUMNS:
+        raise ValueError(f"--group-by must be one of {sorted(GROUP_BY_COLUMNS)}, got {group_by!r}")
+    column = GROUP_BY_COLUMNS[group_by]
+    with np.load(test_data_path, allow_pickle=False) as data:
+        if column not in data:
+            raise ValueError(
+                f"--group-by {group_by}: {test_data_path} has no '{column}' column "
+                "(corpora written before it was recorded cannot be grouped)."
+            )
+        values = np.asarray(data[column]).astype(str)
+    if len(values) != n:
+        raise ValueError(
+            f"--group-by {group_by}: scored {n} chunks but {test_data_path} holds "
+            f"{len(values)} '{column}' values."
+        )
+    return values
+
+
+def _group_metrics(
+    groups: np.ndarray,
+    labels: np.ndarray,
+    preds: np.ndarray,
+    probs: np.ndarray | None,
+) -> dict:
+    """Per-group metrics keyed by group value (unknown reported as ``""``).
+
+    Binary when ``probs`` is given, multiclass accuracy/macro-F1 otherwise.
+    Every group carries ``n`` and ``accuracy``; the binary AUROC family is added
+    only when the group holds both classes, since a single-class group cannot
+    support it.
+    """
+    out: dict = {}
+    for name in sorted(np.unique(groups).tolist()):
+        mask = groups == name
+        entry: dict = {
+            "n": int(mask.sum()),
+            "accuracy": float(accuracy_score(labels[mask], preds[mask])),
+        }
+        if probs is not None:
+            entry["positive_fraction"] = float(np.mean(labels[mask] > 0.5))
+            if len(np.unique(labels[mask])) > 1:
+                entry.update(compute_metrics(labels[mask], preds[mask], probs[mask]))
+        else:
+            entry["macro_f1"] = float(
+                sk_f1_score(labels[mask], preds[mask], average="macro", zero_division=0.0)
+            )
+        out[name] = entry
+    return out
+
+
+def _attach_group_breakdown(
+    metrics: dict,
+    groups: np.ndarray | None,
+    group_by: str | None,
+    labels: np.ndarray,
+    preds: np.ndarray,
+    probs: np.ndarray | None,
+) -> None:
+    """Add ``metrics["group_stratified"]`` when ``--group-by`` was requested.
+
+    Absent otherwise, so a metrics file from a run without the flag is unchanged.
+    """
+    if group_by is None or groups is None:
+        return
+    breakdown = _group_metrics(groups, labels, preds, probs)
+    metrics["group_stratified"] = {"group_by": group_by, "groups": breakdown}
+    for name, entry in breakdown.items():
+        logger.info(
+            f"Group {group_by}={name or '<unknown>'}: n={entry['n']}, "
+            f"accuracy={entry['accuracy']:.4f}"
+        )
+
+
 def _attach_leakage(metrics: dict, config: dict) -> None:
     """Record the model's label-divergence verdict in ``metrics["leakage"]`` (#402).
 
@@ -309,6 +394,7 @@ def evaluate_model(
     emit_scores: Path | None = None,
     mixed_precision: bool = False,
     no_compile: bool = False,
+    group_by: str | None = None,
 ) -> dict:
     """
     Evaluate a trained model on test data.
@@ -333,6 +419,10 @@ def evaluate_model(
             default so `eval test` matches `predict`, which never autocasts
             (#264) -- opt in explicitly, same as `model train --mixed-precision`.
         no_compile: Disable torch.compile even above the size threshold below.
+        group_by: Also report metrics per value of this corpus column
+            (``reference_name`` or ``source_group``) under
+            ``metrics["group_stratified"]`` (issue #401). Raises when the corpus
+            lacks the column.
 
     Returns:
         Dictionary with evaluation metrics
@@ -451,6 +541,11 @@ def evaluate_model(
     )
 
     logger.info(f"Test samples: {len(test_dataset)}")
+
+    # Fail before inference, not after, when the requested grouping is unavailable.
+    group_values = (
+        _read_group_column(test_data_path, group_by, len(test_dataset)) if group_by else None
+    )
 
     # Run evaluation
     logger.info("\nRunning evaluation...")
@@ -572,6 +667,9 @@ def evaluate_model(
             )
             _log_run_strata(metrics["run_stratified"])
 
+        _attach_group_breakdown(
+            metrics, group_values, group_by, all_labels_arr, all_preds_arr, None
+        )
         _attach_leakage(metrics, config)
 
         # Add metadata
@@ -691,6 +789,10 @@ def evaluate_model(
             cross_run, all_labels_arr, all_preds_arr, all_probs_arr
         )
         _log_run_strata(metrics["run_stratified"])
+
+    _attach_group_breakdown(
+        metrics, group_values, group_by, all_labels_arr, all_preds_arr, all_probs_arr
+    )
 
     noise = _label_noise_diagnostic(
         test_data_path, all_labels_arr, all_probs_arr, config.get("label_noise_rates")
