@@ -182,6 +182,27 @@
 │                                                                    otherwise. Recorded as        │
 │                                                                    strand_policy.                │
 │                                                                    (forward|both)                │
+│         --focus-positions             FILE                         BED (optionally .gz) of       │
+│                                                                    sites a chunk may be centred  │
+│                                                                    on: chrom, 0-based start,     │
+│                                                                    end, and optionally name,     │
+│                                                                    score, strand (+, - or .;     │
+│                                                                    absent = either). A read      │
+│                                                                    uses a site only on its own   │
+│                                                                    strand. With --motif the      │
+│                                                                    sites filter the motif's      │
+│                                                                    focus bases; without it they  │
+│                                                                    are the focus bases. Needs    │
+│                                                                    --anchor reference. (FILE)    │
+│         --max-chunks-per-read         INTEGER                      At most this many chunks per  │
+│                                                                    read, chosen                  │
+│                                                                    deterministically from        │
+│                                                                    --seed and the read id (so a  │
+│                                                                    long read cannot dominate     │
+│                                                                    the corpus). 0 = no cap.      │
+│                                                                    Default: 15 for --chemistry   │
+│                                                                    dna-r10, no cap otherwise.    │
+│                                                                    (INTEGER)                     │
 │         --no-reverse-signal                                        Do NOT reverse the raw        │
 │                                                                    signal. By default, signal    │
 │                                                                    is reversed for direct RNA    │

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from leech.constants import (
     DEFAULT_FEATURE_CHANNELS,
@@ -101,6 +101,14 @@ class MotifConfig:
     #: whose result is discarded, so setting this False keeps reads whose motif
     #: basecalled badly without moving any chunk. See ReferenceMotifSearcher.
     require_query_mapping: bool = True
+    #: ``--focus-positions`` sites (a :class:`leech.io.focus_positions.FocusPositions`):
+    #: with a motif they filter its focus bases, without one they are the focus
+    #: bases. Genomic coordinates, so reference anchoring only (issue #514 S9).
+    focus_positions: Any = None
+    #: ``--max-chunks-per-read``: at most this many focus bases per read, drawn
+    #: deterministically from ``focus_seed`` and the read id. ``None`` = no cap.
+    max_chunks_per_read: int | None = None
+    focus_seed: int = 0
 
 
 @dataclass
@@ -229,6 +237,13 @@ class PrepareConfig:
             # a sidecar written before S3, whose corpus processed reverse-strand
             # reads as forward.
             "strand_policy": self.strand,
+            # Genome-scale focus selection (issue #514 S9).
+            "focus_positions": (
+                self.motif.focus_positions.to_record()
+                if self.motif.focus_positions is not None
+                else None
+            ),
+            "max_chunks_per_read": self.motif.max_chunks_per_read,
             "chemistry_verification": self.chemistry_verification,
             "basecaller": self.basecaller,
             "reverse_signal": self.signal.reverse_signal,

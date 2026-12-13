@@ -96,6 +96,8 @@ def handle_prepare(
     reverse_signal: bool = True,
     chemistry: str | None = None,
     strand: str | None = None,
+    focus_positions: Path | None = None,
+    max_chunks_per_read: int | None = None,
     min_samples_per_base: float | None = None,
     max_samples_per_base: float | None = None,
     anchor: str = "reference",
@@ -181,6 +183,12 @@ def handle_prepare(
             declares nothing and checks nothing.
         allow_window_past_divergence: Proceed anyway; the corpus is recorded
             with ``label_divergence.status == "override"``.
+        focus_positions: BED of sites (contig, 0-based start/end, optional
+            strand) a chunk may be centred on; filters the motif's focus
+            bases, or defines them without a motif. Needs ``anchor="reference"``.
+        max_chunks_per_read: Cap on chunks per read, drawn deterministically
+            from the seed and read id. ``None`` resolves from the chemistry
+            (15 for ``dna-r10``, no cap otherwise); ``0`` means no cap.
         strand: ``"forward"`` (exclude reverse-strand alignments) or ``"both"``
             (orient them; needs ``anchor="reference"`` and refuses FASTA-mode
             motif search). ``None`` resolves from the chemistry: ``both`` for
@@ -240,6 +248,32 @@ def handle_prepare(
         motif=None if focus_tsv is not None else motif,
     )
     logger.info(f"Strand policy: {strand}")
+
+    # Genome-scale focus selection (issue #514 S9): IUPAC motifs, a BED of
+    # sites, and a per-read cap, all applied in find_focus_bases.
+    from leech.io.focus_positions import FocusPositions, default_max_chunks_per_read
+    from leech.io.motif_search import validate_motif
+
+    if motif is not None:
+        validate_motif(motif)  # before any read, not mid-run in a worker
+    if focus_positions is not None and anchor != "reference":
+        raise ValueError(
+            "--focus-positions names genomic sites, so it needs --anchor reference "
+            f"(got --anchor {anchor})."
+        )
+    if max_chunks_per_read is None:
+        max_chunks_per_read = default_max_chunks_per_read(chemistry)
+    elif max_chunks_per_read < 0:
+        raise ValueError(f"--max-chunks-per-read must be >= 0, got {max_chunks_per_read}")
+    if max_chunks_per_read == 0:
+        max_chunks_per_read = None
+    focus_sites = None
+    if focus_positions is not None:
+        focus_sites = FocusPositions.from_bed(focus_positions)
+        logger.info(f"Focus positions: {focus_sites.n_sites} sites from {focus_positions}")
+    logger.info(
+        "Max chunks per read: " + (str(max_chunks_per_read) if max_chunks_per_read else "no cap")
+    )
 
     # Translocation-rate bounds (issue #514 S7): per chemistry, never inherited
     # across them. DNA has none measured, so a path that needs one is explicit.
@@ -455,8 +489,16 @@ def handle_prepare(
     # Load reference sequences if using reference-based motif search.
     # Focus mode bypasses motif search, so skip this step to avoid
     # requiring a reference FASTA that isn't needed anyway.
+    # Without a motif nothing searches the reference, and with --reference-fasta
+    # given per-read references resolve from MD or one indexed slice at a time
+    # -- so a genome is never held in memory for an all-bases or
+    # --focus-positions run (#514 S9). Header-embedded references still load.
     reference_sequences = None
-    if focus_map is None and motif_reference == "fasta":
+    if (
+        focus_map is None
+        and motif_reference == "fasta"
+        and (motif is not None or reference_fasta is None)
+    ):
         logger.info("Loading reference sequences for reference-based motif search")
         reference_sequences = get_reference_sequences(bam, reference_fasta)
 
@@ -493,6 +535,9 @@ def handle_prepare(
             reference_sequences=reference_sequences,
             skip_motif_indels=skip_motif_indels,
             require_query_mapping=require_query_mapping,
+            focus_positions=focus_sites,
+            max_chunks_per_read=max_chunks_per_read,
+            focus_seed=seed if seed is not None else DEFAULT_SEED,
         ),
         chunk=ChunkConfig(
             base_justify=base_justify,

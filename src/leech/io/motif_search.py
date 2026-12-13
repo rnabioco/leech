@@ -7,6 +7,7 @@ Provides different strategies for searching motifs in nanopore reads:
 """
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from typing import NamedTuple
 
@@ -207,12 +208,69 @@ def find_motif_in_sequence(
     positions = []
     search_region = sequence[start:end].upper()
     motif_upper = motif.upper()
+    pattern = iupac_pattern(motif_upper)
+    if pattern is not None:
+        # Overlapping matches, as str.find gives below: a zero-width lookahead.
+        return [start + m.start() for m in pattern.finditer(search_region)]
     pos = search_region.find(motif_upper)
     while pos != -1:
         positions.append(start + pos)
         pos = search_region.find(motif_upper, pos + 1)
 
     return positions
+
+
+#: IUPAC nucleotide codes -> the bases each matches (issue #514 S9). ``U`` is
+#: read as ``T`` and vice versa, so one motif serves RNA and DNA references.
+IUPAC_CODES: dict[str, str] = {
+    "A": "A",
+    "C": "C",
+    "G": "G",
+    "T": "TU",
+    "U": "TU",
+    "R": "AG",
+    "Y": "CTU",
+    "S": "CG",
+    "W": "ATU",
+    "K": "GTU",
+    "M": "AC",
+    "B": "CGTU",
+    "D": "AGTU",
+    "H": "ACTU",
+    "V": "ACG",
+    "N": "ACGTU",
+}
+
+_IUPAC_CACHE: dict[str, re.Pattern[str] | None] = {}
+
+
+def iupac_pattern(motif: str) -> re.Pattern[str] | None:
+    """A compiled overlapping-match pattern for a motif with IUPAC codes.
+
+    ``None`` for a plain A/C/G/T/U motif, which keeps the exact-string search
+    (and its exact, historical behaviour -- e.g. ``T`` does not match ``U``
+    there). A sequence ``N`` never matches a motif base, ambiguous or not.
+    Also ``None`` for a motif with a non-IUPAC character, which the exact
+    search then never finds: :func:`validate_motif` is what refuses one, up
+    front in ``data prepare``, rather than mid-run in a worker.
+    """
+    motif = motif.upper()
+    if motif in _IUPAC_CACHE:
+        return _IUPAC_CACHE[motif]
+    if set(motif) <= set("ACGTU") or set(motif) - set(IUPAC_CODES):
+        pattern = None
+    else:
+        body = "".join(f"[{IUPAC_CODES[c]}]" for c in motif)
+        pattern = re.compile(f"(?=({body}))")
+    _IUPAC_CACHE[motif] = pattern
+    return pattern
+
+
+def validate_motif(motif: str) -> None:
+    """Raise ``ValueError`` if ``motif`` has a character that is not an IUPAC code."""
+    bad = sorted(set(motif.upper()) - set(IUPAC_CODES))
+    if bad:
+        raise ValueError(f"motif {motif!r} has non-IUPAC character(s) {bad}")
 
 
 class MotifSearcher(ABC):
