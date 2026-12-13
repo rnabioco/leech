@@ -61,6 +61,7 @@ from leech.io.bam_reader import (
     raise_if_strand_excluded_everything,
 )
 from leech.io.motif_search import MotifMatch, MotifSearcher
+from leech.io.orientation import orient_read_info, stamp_orientation
 from leech.io.pod5_reader import read_pod5_signals_batch_cached
 from leech.preparation.reader import build_leech_read
 
@@ -227,6 +228,30 @@ def _resolve_batch_references(
     return kept
 
 
+def _ready_batch(
+    read_infos: list[ReadInfo],
+    config: PrepareConfig,
+    attrition: Counter | None,
+) -> list[ReadInfo]:
+    """Resolve references, then orient reverse-strand reads (issue #514 S8).
+
+    The one per-batch entry both backends go through before anything reads a
+    sequence. The order is load-bearing: the MD-derived and FASTA references
+    are compared reference-forward, so orientation comes second. Orientation
+    returns copies, never mutating the caller's ReadInfos.
+    """
+    read_infos = _resolve_batch_references(read_infos, config, attrition)
+    return [orient_read_info(ri) for ri in read_infos]
+
+
+def _include_reverse(config: PrepareConfig) -> bool:
+    """Whether the reader lets reverse-strand alignments through (``--strand both``).
+
+    ``getattr``: the dispatch tests drive the iterators with a bare stand-in config.
+    """
+    return getattr(config, "strand", "forward") == "both"
+
+
 def _note_attrition(
     attrition: Counter,
     read_info: ReadInfo,
@@ -278,7 +303,7 @@ def _process_read_infos(
     n_failed = 0
     n_missing_from_pod5 = 0
 
-    read_infos = _resolve_batch_references(read_infos, config, attrition)
+    read_infos = _ready_batch(read_infos, config, attrition)
 
     # Focus-map early-skip: drop reads not in the map BEFORE the POD5
     # signal fetch and move-table parse. Without this, an 800k-read BAM
@@ -357,6 +382,7 @@ def _process_read_infos(
                 labeling=config.labeling,
                 motif_searcher=motif_searcher,
             )
+            stamp_orientation(read_chunks, read_info, config.signal.anchor)
 
             all_chunks.extend(read_chunks)
             if not read_chunks and attrition is not None:
@@ -594,7 +620,7 @@ def _prepare_batch_rust_with_failures(
     if config.signal.anchor == "reference":
         cigar_tuples = []
         reference_sequences = []
-        read_infos = _resolve_batch_references(read_infos, config, attrition)
+    read_infos = _ready_batch(read_infos, config, attrition)
 
     # Per-read metadata for label attachment after Rust extraction
     read_meta: dict[str, dict] = {}
@@ -643,6 +669,7 @@ def _prepare_batch_rust_with_failures(
             reference_sequences.append(ri.reference_sequence)
 
         read_meta[ri.read_id] = {
+            "read_info": ri,
             "reference_name": ri.reference_name or "",
             "cl_value": getattr(ri, "cl_value", None),
             "junction": {m.position: (m.junction_indel, m.junction_mapped) for m in positions},
@@ -783,6 +810,8 @@ def _prepare_batch_rust_with_failures(
         )
         chunk_dict["junction_indel"] = junction_indel
         chunk_dict["junction_mapped"] = junction_mapped
+        if "read_info" in meta:
+            stamp_orientation([chunk_dict], meta["read_info"], config.signal.anchor)
 
         all_chunks.append(chunk_dict)
 
@@ -893,7 +922,11 @@ def _iter_rust_batches(
     dispatched batch -- see :func:`_prepare_batch_rust`.
     """
     batches = iter_read_info_batches(
-        bam_path, batch_size=chunk_size, min_mapq=min_mapq, stats=bam_stats
+        bam_path,
+        batch_size=chunk_size,
+        min_mapq=min_mapq,
+        stats=bam_stats,
+        include_reverse=_include_reverse(config),
     )
     max_in_flight = max(1, num_workers)
     window = 2 * max_in_flight
@@ -993,7 +1026,11 @@ def _iter_python_batches(
     def _worker_arg_stream():
         for seq, read_batch in enumerate(
             iter_read_info_batches(
-                bam_path, batch_size=chunk_size, min_mapq=min_mapq, stats=bam_stats
+                bam_path,
+                batch_size=chunk_size,
+                min_mapq=min_mapq,
+                stats=bam_stats,
+                include_reverse=_include_reverse(config),
             )
         ):
             batch_sizes[seq] = len(read_batch)

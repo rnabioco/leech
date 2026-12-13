@@ -26,10 +26,6 @@ if TYPE_CHECKING:
     from leech.signal_refine import SigMapRefiner
 
 
-#: The one strand policy ``iter_bam_alignments`` implements today.
-STRAND_POLICY = "forward"
-
-
 @dataclass
 class SignalConfig:
     """How raw signal is processed into a LeechRead."""
@@ -208,6 +204,11 @@ class PrepareConfig:
     #: not read. Carried into the model's config.json, where ``predict`` checks it.
     basecaller: dict | None = None
 
+    #: Which alignments are used (issue #514 D6/S8): ``"forward"`` excludes
+    #: reverse-strand alignments, ``"both"`` orients them into read order
+    #: (:mod:`leech.io.orientation`). Recorded as ``strand_policy``.
+    strand: str = "forward"
+
     def to_dict(self) -> dict:
         """Serialize to a JSON-safe dict (excludes non-serializable fields)."""
         kmer_table_sha256: str | None = None
@@ -223,11 +224,11 @@ class PrepareConfig:
         return {
             "anchor": self.signal.anchor,
             "chemistry": self.chemistry,
-            # Which alignments the BAM reader let through (issue #514 D6): only
-            # forward-strand ones, until orientation is implemented. Absent in a
-            # sidecar written before this, whose corpus processed reverse-strand
+            # Which alignments the BAM reader let through (issue #514 D6/S8):
+            # "forward" (reverse-strand excluded) or "both" (oriented). Absent in
+            # a sidecar written before S3, whose corpus processed reverse-strand
             # reads as forward.
-            "strand_policy": STRAND_POLICY,
+            "strand_policy": self.strand,
             "chemistry_verification": self.chemistry_verification,
             "basecaller": self.basecaller,
             "reverse_signal": self.signal.reverse_signal,

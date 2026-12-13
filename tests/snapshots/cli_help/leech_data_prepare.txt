@@ -162,6 +162,26 @@
 │                                                                    with a warning when they are  │
 │                                                                    relied on implicitly.         │
 │                                                                    (rna004|dna-r10|custom)       │
+│         --strand                      [forward|both]               Which alignments to use.      │
+│                                                                    forward: reverse-strand       │
+│                                                                    alignments are excluded and   │
+│                                                                    counted. both: they are       │
+│                                                                    oriented into read order      │
+│                                                                    (SEQ, CIGAR and the           │
+│                                                                    reference slice               │
+│                                                                    reverse-complemented          │
+│                                                                    together; the move table      │
+│                                                                    never turns) and every chunk  │
+│                                                                    records its strand and        │
+│                                                                    genomic focus position. both  │
+│                                                                    requires --anchor reference   │
+│                                                                    and refuses                   │
+│                                                                    --motif-reference fasta.      │
+│                                                                    Default: both for             │
+│                                                                    --chemistry dna-r10, forward  │
+│                                                                    otherwise. Recorded as        │
+│                                                                    strand_policy.                │
+│                                                                    (forward|both)                │
 │         --no-reverse-signal                                        Do NOT reverse the raw        │
 │                                                                    signal. By default, signal    │
 │                                                                    is reversed for direct RNA    │

@@ -444,6 +444,8 @@ def iter_chunk_columns(chunks: list[dict]) -> Iterator[tuple[str, np.ndarray | l
     junction_mappeds = []
     run_ids = []
     flow_cell_ids = []
+    strands = []
+    ref_positions = []
     label_qualities = []
     has_signal_residual = "signal_residual" in chunks[0]
     has_focus_signal_pos = "focus_signal_pos" in chunks[0]
@@ -475,6 +477,11 @@ def iter_chunk_columns(chunks: list[dict]) -> Iterator[tuple[str, np.ndarray | l
         # string "None" -- a run called "None" would be a real split group.
         run_ids.append(_text(chunk.get("run_id")))
         flow_cell_ids.append(_text(chunk.get("flow_cell_id")))
+        # Alignment strand ("+"/"-", "" unknown) and the focus base's 0-based
+        # forward-strand genomic coordinate (-1 unknown), issue #514 S8.
+        strands.append(_text(chunk.get("strand")))
+        ref_pos = chunk.get("ref_pos")
+        ref_positions.append(int(ref_pos) if ref_pos is not None else -1)
         # Label quality (issue #398): NaN = unscored. `is not None`, not
         # `.get(field, nan)`: load_chunks sets the key to None when unscored.
         quality = chunk.get("label_quality")
@@ -550,6 +557,10 @@ def iter_chunk_columns(chunks: list[dict]) -> Iterator[tuple[str, np.ndarray | l
     del run_ids
     yield "flow_cell_ids", np.array(flow_cell_ids, dtype=str)
     del flow_cell_ids
+    yield "strands", np.array(strands, dtype=str)
+    del strands
+    yield "ref_positions", np.array(ref_positions, dtype=np.int64)
+    del ref_positions
     yield "label_qualities", np.array(label_qualities, dtype=np.float32)
     del label_qualities
 
@@ -1190,6 +1201,12 @@ def load_chunks(input_path: Path, *, defer: Collection[str] = ()) -> list[dict]:
             run_ids_loaded = data["run_ids"]
             flow_cell_ids_loaded = data["flow_cell_ids"]
 
+        # Strand and genomic focus position (absent before issue #514 S8).
+        has_strands = "strands" in data
+        if has_strands:
+            strands_loaded = data["strands"]
+            ref_positions_loaded = data["ref_positions"]
+
         # Charging level (backward compatible)
         has_cl_values = "cl_values" in data
         if has_cl_values:
@@ -1258,6 +1275,10 @@ def load_chunks(input_path: Path, *, defer: Collection[str] = ()) -> list[dict]:
             if has_run_ids:
                 chunk["run_id"] = _intern(run_ids_loaded[i])
                 chunk["flow_cell_id"] = _intern(flow_cell_ids_loaded[i])
+            if has_strands:
+                chunk["strand"] = _intern(strands_loaded[i])
+                ref_pos = int(ref_positions_loaded[i])
+                chunk["ref_pos"] = ref_pos if ref_pos >= 0 else None
             if has_cl_values:
                 cl_val = int(cl_values_loaded[i])
                 chunk["cl_value"] = cl_val if cl_val >= 0 else None

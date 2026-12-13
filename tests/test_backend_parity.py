@@ -94,6 +94,9 @@ EXACT_FIELDS = {
     # POD5 run identity (issue #394): strings, so exact.
     "run_ids",
     "flow_cell_ids",
+    # Strand and genomic focus position (issue #514 S8), stamped by one helper.
+    "strands",
+    "ref_positions",
     # Label quality (issue #398) is supplied by an external table after
     # extraction, so both backends write the same all-NaN column; NaN == NaN
     # under assert_array_equal.
@@ -564,9 +567,8 @@ class TestDnaBackendParity:
 
     Until this class every case above was direct RNA, so ``reverse_signal=False``,
     a non-midpoint k-mer center and a DNA level table were compared by nothing.
-    Only the 10 forward-strand reads are used: reverse-strand alignments are
-    processed as forward today (S8 of #514) and registering them is not a
-    property either backend has.
+    The single-strand cases use the 10 forward-strand reads;
+    ``test_both_strands`` adds the 4 minus-strand ones, oriented (S8a).
     """
 
     @pytest.mark.parametrize("anchor", ["reference", "basecall"])
@@ -588,6 +590,26 @@ class TestDnaBackendParity:
         # Level-derived channels exist and are not all zero: a table that did
         # not reach the extractor would leave this parity trivially true.
         assert np.abs(py["features_flat"]).sum() > 0
+
+    @pytest.mark.parametrize(
+        ("table", "scale_iters"), [(False, -1), (True, -1), (True, 2)], ids=["none", "raw", "dp"]
+    )
+    def test_both_strands(self, _rust_available, tmp_path, table, scale_iters):
+        """All 14 reads, minus-strand included (issue #514, S8a).
+
+        Both backends receive the same oriented ReadInfos from one
+        ``_ready_batch``, so this mostly pins that neither re-derives anything
+        from the reference-forward record -- and that ``strands`` and
+        ``ref_positions`` are stamped identically. The assertion on ``"-"`` keeps
+        it from passing on forward reads alone.
+        """
+        py, rs = _run_both_backends(
+            _dna_config(anchor="reference", table=table, center_idx=6, scale_iters=scale_iters),
+            tmp_path,
+            bam=CAN_BAM,
+        )
+        assert "-" in set(py["strands"].tolist()), "no minus-strand chunk reached the comparison"
+        _assert_npz_parity(py, rs)
 
 
 class TestRefineFalseWithRefinerIsRefused:
