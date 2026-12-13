@@ -197,11 +197,27 @@ By default, leech reverses the raw signal for direct RNA sequencing. POD5
 files store RNA signal in 3'->5' order, but the basecaller (and therefore the
 move table) operates 5'->3'. Leech reverses to match.
 
-For DNA data, disable reversal:
+Declare the chemistry instead of juggling flags. `--chemistry` sets reversal,
+refinement and the level table together, and is verified against the POD5 run
+info and the BAM basecaller model:
 
 ```bash
-leech data prepare --no-reverse-signal ...
+leech data prepare --chemistry rna004 ...    # reversed signal, bundled RNA004 table
+leech data prepare --chemistry dna-r10 ...   # forward signal, no refinement unless --kmer-table
+leech data prepare --chemistry custom --kmer-table my_levels.txt ...
 ```
+
+Without `--chemistry` the historical direct-RNA defaults still apply (with a
+warning), but data whose run info says DNA now raises and names
+`--chemistry dna-r10`. `--no-reverse-signal` remains for legacy use. The
+chemistry also sets the translocation-rate bounds (`--min-samples-per-base`,
+`--max-samples-per-base`): RNA004 uses 24 and 36 samples/base, DNA has no
+measured bound and needs them explicit where a rate is required. The measured
+rate is recorded in `prepare_config.json["samples_per_base"]`. A level table
+whose levels are not attributed to the middle base needs `--kmer-center-idx`.
+
+`leech predict` takes orientation and the level table from the model, not from
+its own flags; pass `--kmer-table` for a model trained on a non-bundled table.
 
 ## Signal justification
 
