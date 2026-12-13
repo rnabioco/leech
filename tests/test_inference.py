@@ -1802,7 +1802,7 @@ class TestRunBatchProbabilities:
 # differ in what produces chunks — never in what gets predicted.
 # ---------------------------------------------------------------------------
 
-_PREDICTION_TAGS = ("aa", "ac", "am", "pn", "pp", "MP", "ML")
+_PREDICTION_TAGS = ("aa", "ac", "am", "pn", "pp", "MP", "lm")
 
 
 def _dump_prediction_tags(bam_path):
@@ -1845,7 +1845,7 @@ def dump(path):
     with pysam.AlignmentFile(str(path), "rb") as f:
         for aln in f:
             row = {"qname": aln.query_name}
-            for tag in ("aa", "ac", "am", "pn", "pp", "MP", "ML"):
+            for tag in ("aa", "ac", "am", "pn", "pp", "MP", "lm"):
                 if aln.has_tag(tag):
                     v = aln.get_tag(tag)
                     if isinstance(v, str):
@@ -2568,8 +2568,8 @@ class TestBinaryMLRounding:
                 0,
                 0,
             )
-        assert list(aln.get_tag("ML")) == [round(0.999 * 255), round(0.5 * 255)]
-        assert aln.get_tag("ML")[0] == 255
+        assert list(aln.get_tag("lm")) == [round(0.999 * 255), round(0.5 * 255)]
+        assert aln.get_tag("lm")[0] == 255
 
 
 class TestMultiSiteTagWriters:
@@ -2603,7 +2603,7 @@ class TestMultiSiteTagWriters:
             )
         assert n == 1
         assert aln.get_tag("aa") == "Ala"
-        assert list(aln.get_tag("sp")) == [10, 30]
+        assert list(aln.get_tag("lp")) == [10, 30]
         assert aln.get_tag("sa") == "Ala,Gly"
         assert list(aln.get_tag("sc")) == [round(0.8 * 255), round(0.9 * 255)]
 
@@ -2625,7 +2625,7 @@ class TestMultiSiteTagWriters:
                 0,
                 0,
             )
-        assert not aln.has_tag("sp")
+        assert not aln.has_tag("lp")
 
     def test_site_gated_to_unc_independently(self, tmp_path):
         from leech.inference.helpers import _write_mega_batch_predictions
@@ -2687,7 +2687,7 @@ class TestBundleMultiSite:
             return {
                 r.query_name: (
                     r.get_tag("aa"),
-                    list(r.get_tag("sp")) if r.has_tag("sp") else None,
+                    list(r.get_tag("lp")) if r.has_tag("lp") else None,
                     r.get_tag("sa") if r.has_tag("sa") else None,
                 )
                 for r in bam

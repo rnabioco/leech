@@ -255,7 +255,9 @@ def resolve_alignment_reference(
 
 
 def resolve_read_info_reference(
-    read_info, reference_sequences: dict[str, str] | None = None
+    read_info,
+    reference_sequences: dict[str, str] | None = None,
+    reference_fasta: Path | str | None = None,
 ) -> tuple[str, str]:
     """:func:`resolve_alignment_reference` for a ``ReadInfo`` (the worker path)."""
     fasta_seq = None
@@ -263,6 +265,13 @@ def resolve_read_info_reference(
         fasta_seq = reference_sequences[read_info.reference_name][
             read_info.reference_start : read_info.reference_end
         ]
+    elif reference_fasta is not None:
+        fasta_seq = fasta_slice(
+            reference_fasta,
+            read_info.reference_name,
+            read_info.reference_start,
+            read_info.reference_end,
+        )
     seq, source = resolve_reference(read_info.reference_sequence, fasta_seq)
     note_reference_source(source)
     if seq is None:

@@ -3360,6 +3360,10 @@ def train_model(
         # Provenance only (issue #514, D11): the resolved keys around it are the
         # contract; this names the preset that produced them.
         "chemistry": prepare_metadata.get("chemistry"),
+        # Which alignments the corpus used (issue #514 S8): predict applies the
+        # same policy, orienting reverse-strand reads under "both". Absent = the
+        # corpus predates S3/S8 and is treated as "forward".
+        "strand_policy": prepare_metadata.get("strand_policy", "forward"),
         "reverse_signal": prepare_metadata.get("reverse_signal", True),
         "refine_signal_map": prepare_metadata.get("refine_signal_map", True),
         "refine_scale_iters": prepare_metadata.get("refine_scale_iters", 2),

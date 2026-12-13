@@ -430,3 +430,9 @@ class InferenceConfig:
     wide_features: bool = False
     requires_features: bool = True
     signal_in_channels: int = 1
+    #: The model's strand policy (issue #514 S8b): ``both`` makes the workers
+    #: orient reverse-strand reads and search motifs in the oriented sequence.
+    strand_policy: str = "forward"
+    #: Indexed FASTA resolved one slice per read instead of loaded whole (set
+    #: under ``strand_policy: "both"``, where a genome-scale reference is the norm).
+    reference_fasta: Path | None = None

@@ -97,9 +97,28 @@ def _reference_arch_config(
     return pairs, ref_full_config, ref_arch_config, ref_full_config["model_name"]
 
 
-def _validate_arch_match(model_dir: Path, pair: str, ref_arch_config: dict) -> dict:
-    """Load pair's config and verify its arch config matches the reference."""
+def _validate_arch_match(
+    model_dir: Path, pair: str, ref_arch_config: dict, ref_full_config: dict | None = None
+) -> dict:
+    """Load pair's config and verify its arch config matches the reference.
+
+    With ``ref_full_config``, the members must also agree on the data contract
+    and the strand policy (issue #514, D11/S8b): a bundle is scored through one
+    extraction, so a member trained on differently prepared reads would be fed
+    arrays that mean something else.
+    """
     pair_full_config, pair_arch_config = _load_config(model_dir)
+    if ref_full_config is not None:
+        from leech.contract import check_contracts
+
+        check_contracts([ref_full_config, pair_full_config], what=f"bundle member ({pair} vs ref)")
+        ref_policy = ref_full_config.get("strand_policy") or "forward"
+        policy = pair_full_config.get("strand_policy") or "forward"
+        if policy != ref_policy:
+            raise ValueError(
+                f"Bundle member {pair} was trained with strand_policy {policy!r}, the "
+                f"reference member with {ref_policy!r}; a bundle applies one policy."
+            )
     if _arch_config_for_comparison(pair_arch_config) != _arch_config_for_comparison(
         ref_arch_config
     ):
@@ -225,13 +244,13 @@ def create_bundle(
         FileNotFoundError: If config.json or model_best.pt missing in any dir
         ValueError: If architecture configs don't match across models
     """
-    pairs, _, ref_arch_config, architecture = _reference_arch_config(model_dirs)
+    pairs, ref_full_config, ref_arch_config, architecture = _reference_arch_config(model_dirs)
 
     models_dict: dict[str, dict] = {}
     pair_configs: dict[str, dict] = {}
     for pair in pairs:
         model_dir = Path(model_dirs[pair])
-        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config)
+        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config, ref_full_config)
         checkpoint = _load_checkpoint(model_dir)
 
         model_entry = {
@@ -433,14 +452,14 @@ def create_torchscript_bundle(
     from leech.model_export import export_model, serialize_exported_model
     from leech.models import requires_features as _requires_features
 
-    pairs, _, ref_arch_config, architecture = _reference_arch_config(model_dirs)
+    pairs, ref_full_config, ref_arch_config, architecture = _reference_arch_config(model_dirs)
     requires_features = _requires_features(architecture)
 
     models_dict: dict[str, dict] = {}
     pair_configs: dict[str, dict] = {}
     for pair in pairs:
         model_dir = Path(model_dirs[pair])
-        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config)
+        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config, ref_full_config)
         model, _, checkpoint = _load_model_for_bundling(model_dir, ref_arch_config)
 
         ep = export_model(model, ref_arch_config)
@@ -513,7 +532,7 @@ def create_vmap_bundle(
     from leech.models import is_vmap_compatible
     from leech.models import requires_features as _requires_features
 
-    pairs, _, ref_arch_config, architecture = _reference_arch_config(model_dirs)
+    pairs, ref_full_config, ref_arch_config, architecture = _reference_arch_config(model_dirs)
     requires_features = _requires_features(architecture)
 
     # Structural, from the architecture alone (a fresh, randomly-initialised
@@ -535,7 +554,7 @@ def create_vmap_bundle(
 
     for pair in pairs:
         model_dir = Path(model_dirs[pair])
-        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config)
+        pair_configs[pair] = _validate_arch_match(model_dir, pair, ref_arch_config, ref_full_config)
         model, _, _ = _load_model_for_bundling(model_dir, ref_arch_config)
         model.eval()
         models_list.append(model)

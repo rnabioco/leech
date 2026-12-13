@@ -46,6 +46,7 @@ from leech.io.bam_reader import (
     raise_if_strand_excluded_everything as _raise_if_strand_excluded_everything,
 )
 from leech.io.motif_search import get_motif_searcher
+from leech.io.orientation import orient_alignment, output_bam_header, predict_motif_mode
 from leech.io.pod5_reader import POD5Reader
 from leech.io.reference import (
     raise_if_no_reference_resolved,
@@ -204,17 +205,22 @@ def _inference_worker(
             ref_seq = read_info.reference_sequence
             if config.signal.anchor == "reference":
                 ref_seq, _ref_source = resolve_read_info_reference(
-                    read_info, config.motif.reference_sequences
+                    read_info, config.motif.reference_sequences, config.reference_fasta
                 )
+            # Read order for a reverse-strand alignment (issue #514 S8b); a
+            # no-op for forward reads, the only ones a forward-policy model sees.
+            read_seq, read_cigar, ref_seq, _ = orient_alignment(
+                read_info.sequence, read_info.cigar_tuples, ref_seq, read_info.is_reverse
+            )
 
             leech_read = build_leech_read(
                 read_id=read_info.read_id,
-                sequence=read_info.sequence,
+                sequence=read_seq,
                 raw_signal=raw_signal,
                 move_table=read_info.to_move_table(),
                 signal_config=sig_cfg,
                 reference_sequence=ref_seq,
-                cigar_tuples=read_info.cigar_tuples,
+                cigar_tuples=read_cigar,
                 cal_offset=pod5_metadata.get("calibration_offset"),
                 cal_scale=pod5_metadata.get("calibration_scale"),
             )
@@ -222,7 +228,7 @@ def _inference_worker(
             # Find motif positions
             if config.motif.motif is not None:
                 searcher = get_motif_searcher(
-                    mode="fasta" if config.motif.reference_sequences else "bam",
+                    mode=predict_motif_mode(config.motif.reference_sequences, config.strand_policy),
                     reference_sequences=config.motif.reference_sequences,
                     skip_indels=config.motif.skip_motif_indels,
                     anchor=config.signal.anchor,
@@ -490,6 +496,11 @@ def run_inference(
         ),
         base_dir=model_dir,
     )
+    # Strand policy is the model's (issue #514 S8b): a "both" model sees
+    # reverse-strand alignments, oriented into read order on every extraction
+    # path; a "forward" one (and every checkpoint predating S8) never does.
+    include_reverse = spec.strand_policy == "both"
+    logger.info(f"Strand policy (from the model): {spec.strand_policy}")
     signal_len = spec.signal_len
     kmer_len = spec.kmer_len
     seq_encoding = spec.seq_encoding
@@ -622,7 +633,9 @@ def run_inference(
         )
         logger.info(f"TSV output: {output_path} ({len(_tsv_class_names)} classes)")
     else:
-        bam_out = pysam.AlignmentFile(str(output_path), "wb", template=bam_in)
+        bam_out = pysam.AlignmentFile(
+            str(output_path), "wb", header=output_bam_header(bam_in, spec.strand_policy)
+        )
     bam_in.close()
 
     total_reads = 0
@@ -661,7 +674,11 @@ def run_inference(
 
     # Load reference sequences for reference-anchored mode and/or reference-based motif search
     reference_sequences = None
-    if anchor == "reference" or motif is not None:
+    # Under strand_policy "both" (genome-scale DNA) nothing is loaded whole:
+    # motif search runs on the oriented extraction sequence, and a read without
+    # an MD tag is resolved from the indexed FASTA one slice at a time (#514).
+    lazy_reference_fasta = reference_fasta if include_reverse else None
+    if (anchor == "reference" or motif is not None) and not include_reverse:
         from leech.io import get_reference_sequences
 
         reference_sequences = get_reference_sequences(bam_path, reference_fasta)
@@ -669,7 +686,7 @@ def run_inference(
 
     # Create motif searcher (reference-based when reference_sequences available)
     motif_searcher = get_motif_searcher(
-        mode="fasta" if reference_sequences else "bam",
+        mode=predict_motif_mode(reference_sequences, spec.strand_policy),
         reference_sequences=reference_sequences,
         skip_indels=spec.skip_motif_indels,
         anchor=anchor,
@@ -773,6 +790,8 @@ def run_inference(
             wide_features=wide_features,
             requires_features=requires_features,
             signal_in_channels=signal_in_channels,
+            strand_policy=spec.strand_policy,
+            reference_fasta=lazy_reference_fasta,
         )
 
         calibration = spec.calibration
@@ -804,7 +823,11 @@ def run_inference(
 
             with mp.Pool(processes=num_workers) as pool:
                 for aln_batch in iter_bam_batches(
-                    bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
+                    bam_path,
+                    batch_size=read_batch_size,
+                    min_mapq=min_mapq,
+                    stats=bam_drops,
+                    include_reverse=include_reverse,
                 ):
                     logger.info(f"Mega-batch: {len(aln_batch)} alignments read from BAM")
 
@@ -1000,8 +1023,13 @@ def run_inference(
                 ref_seq = None
                 cigar_tuples = None
                 if seq_signal_config.anchor == "reference":
-                    ref_seq, _ref_source = resolve_alignment_reference(aln, reference_sequences)
+                    ref_seq, _ref_source = resolve_alignment_reference(
+                        aln, reference_sequences, lazy_reference_fasta
+                    )
                     cigar_tuples = aln.cigartuples
+                read_seq, cigar_tuples, ref_seq, _ = orient_alignment(
+                    read_seq, cigar_tuples, ref_seq, aln.is_reverse
+                )
 
                 leech_read = build_leech_read(
                     read_id=read_id,
@@ -1091,6 +1119,7 @@ def run_inference(
                 motif_searcher=motif_searcher,
                 anchor=anchor,
                 reference_sequences=reference_sequences,
+                reference_fasta=lazy_reference_fasta,
             )
 
         _SUB_BATCH_SIZE = 50_000  # Sub-batch Rust extraction for continuous GPU feeding
@@ -1277,6 +1306,7 @@ def run_inference(
                                 batch_size=read_batch_size,
                                 min_mapq=min_mapq,
                                 stats=bam_drops,
+                                include_reverse=include_reverse,
                             ):
                                 if _prev is not None:
                                     p_future, p_meta, p_aln = _prev
@@ -1391,7 +1421,11 @@ def run_inference(
                 else:
                     # ---- Non-prefetch fallback paths ----
                     for aln_batch in iter_bam_batches(
-                        bam_path, batch_size=read_batch_size, min_mapq=min_mapq, stats=bam_drops
+                        bam_path,
+                        batch_size=read_batch_size,
+                        min_mapq=min_mapq,
+                        stats=bam_drops,
+                        include_reverse=include_reverse,
                     ):
                         if _use_rust_extraction:
                             # ---- Rust monolithic hot path (no prefetch) ----

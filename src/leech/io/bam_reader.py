@@ -130,6 +130,7 @@ def iter_bam_batches(
     min_mapq: int = 0,
     require_tags: list[str] | None = None,
     stats: BamFilterStats | None = None,
+    include_reverse: bool = False,
 ) -> Iterator[list[pysam.AlignedSegment]]:
     """
     Yield lists of pysam.AlignedSegment in mega-batches.
@@ -143,13 +144,19 @@ def iter_bam_batches(
         min_mapq: Minimum mapping quality
         require_tags: List of required BAM tags (default: ["mv", "ns"])
         stats: Optional counter updated in place with records dropped by filtering
+        include_reverse: Let reverse-strand alignments through (a model trained
+            with ``strand_policy: "both"``); the caller orients them.
 
     Yields:
         Lists of filtered BAM alignments, each up to batch_size long
     """
     batch: list[pysam.AlignedSegment] = []
     for aln in iter_bam_alignments(
-        bam_path, min_mapq=min_mapq, require_tags=require_tags, stats=stats
+        bam_path,
+        min_mapq=min_mapq,
+        require_tags=require_tags,
+        stats=stats,
+        include_reverse=include_reverse,
     ):
         batch.append(aln)
         if len(batch) >= batch_size:

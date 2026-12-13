@@ -184,6 +184,37 @@ def validate_strand_policy(strand: str, *, anchor: str, motif_reference: str, mo
         )
 
 
+def predict_motif_mode(reference_sequences, strand_policy: str) -> str:
+    """The motif searcher ``predict`` builds for a model's strand policy.
+
+    ``fasta`` (reference coordinates off the alignment) when references are
+    loaded, as before -- except under ``both``, where it would place a
+    reverse-strand read's motif on the wrong strand and where training
+    required ``--motif-reference bam`` anyway: the basecalled searcher over the
+    oriented extraction sequence (the reference slice, under reference
+    anchoring) is the same search on the strand the pore read.
+    """
+    if strand_policy == "both":
+        return "bam"
+    return "fasta" if reference_sequences else "bam"
+
+
+def output_bam_header(bam_in, strand_policy: str) -> dict:
+    """The input header plus one ``@CO`` line stating the strand policy applied.
+
+    Positions in the prediction tags (``MP``, ``lp``) index the extraction
+    sequence in read order; for a reverse-strand record under ``both`` that is
+    the reverse complement of the aligned reference slice, so a consumer needs
+    to know the policy to map them back (``reference_end - 1 - p``).
+    """
+    header = bam_in.header.to_dict()
+    header.setdefault("CO", []).append(
+        f"leech predict strand_policy={strand_policy}; prediction positions index the "
+        "extraction sequence in read order (reverse-strand: reference_end - 1 - p)"
+    )
+    return header
+
+
 def resolve_strand_policy(strand: str | None, chemistry: str | None, *, anchor: str) -> str:
     """``--strand`` as given, else the chemistry default (D6).
 
