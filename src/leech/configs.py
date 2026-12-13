@@ -405,6 +405,12 @@ class TrainConfig:
     left_context: int | None = None
     right_context: int | None = None
     strict_window: bool = False
+    #: Resident dtype of ``LeechDataset``'s stacked signal tensor (issue #448,
+    #: ADR 0006 section 2). ``"float16"`` halves it; batches are widened back
+    #: to float32 right after the gather, so models and augmentation never see
+    #: fp16. Changes the values trained on (fp16 rounding), so ``--resume``
+    #: refuses to cross a change.
+    signal_dtype: str = "float32"
 
     # Sampling strategy (mutually exclusive; enforced in train_model)
     balance_groups: bool = False
