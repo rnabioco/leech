@@ -323,3 +323,149 @@ def verify_chemistry_against_data(chemistry: str | None, pod5: Path, bam: Path) 
     from leech.io.run_info import read_basecaller_models, read_run_metadata
 
     return verify_chemistry(chemistry, read_run_metadata(pod5), read_basecaller_models(bam))
+
+
+# ---------------------------------------------------------------------------
+# The Snakemake pipeline's view of the same contract (issue #514, S12)
+# ---------------------------------------------------------------------------
+
+#: Pipeline config keys forwarded to every ``leech data prepare`` rule next to
+#: ``chemistry``. Unset (absent or null) renders nothing, so the CLI resolves
+#: the value from the chemistry exactly as it does on the command line.
+PIPELINE_PREPARE_FLAGS: dict[str, str] = {
+    "strand": "--strand",
+    "kmer_table": "--kmer-table",
+    "kmer_center_idx": "--kmer-center-idx",
+    "min_samples_per_base": "--min-samples-per-base",
+    "max_samples_per_base": "--max-samples-per-base",
+    "focus_positions": "--focus-positions",
+    "max_chunks_per_read": "--max-chunks-per-read",
+}
+
+
+def _model_molecule(model: str) -> str | None:
+    model = model.lower()
+    if model.startswith("dna"):
+        return "dna"
+    if model.startswith("rna"):
+        return "rna"
+    return None
+
+
+def check_pipeline_chemistry(config) -> None:
+    """Refuse, at Snakefile parse time, a config the prepare jobs would refuse.
+
+    The pipeline basecalls its own BAMs, so ``base_calling_model`` is the
+    basecaller-model evidence ``data prepare`` would later find in the BAM
+    header (:func:`verify_chemistry`); checking it here turns a failure hours
+    into a run (after basecalling) into one before any job is submitted. Rules:
+    an unknown chemistry raises; no ``chemistry`` with a DNA model raises (the
+    implicit defaults are direct RNA, D2); a declared chemistry whose pattern the
+    model does not match raises; and the resolved strand policy must be one the
+    rest of the config can honour (``both`` -- the ``dna-r10`` default -- needs
+    ``motif_reference: bam``, since the prepare rules anchor to the reference).
+    """
+    chemistry = config.get("chemistry") or None
+    if chemistry is not None and chemistry not in CHEMISTRIES:
+        raise ValueError(
+            f"config 'chemistry' must be one of {', '.join(CHEMISTRIES)}; got {chemistry!r}"
+        )
+    model = str(config.get("base_calling_model") or "").split(",")[0].strip()
+    molecule = _model_molecule(model) if model else None
+    if chemistry is None and molecule == "dna":
+        raise ValueError(
+            f"base_calling_model {model!r} is a DNA model but config 'chemistry' is unset, "
+            "which means the direct-RNA defaults (reversed signal, RNA004 level table). "
+            "Set chemistry: dna-r10."
+        )
+    if chemistry in REGISTRY and model and not REGISTRY[chemistry].model_pattern.match(model):
+        raise ValueError(
+            f"config 'chemistry: {chemistry}' contradicts base_calling_model {model!r} "
+            f"(expected a model matching {REGISTRY[chemistry].model_pattern.pattern})."
+        )
+
+    from leech.io.orientation import resolve_strand_policy, validate_strand_policy
+
+    # The prepare rules never pass --anchor, so it is the CLI default.
+    anchor = "reference"
+    strand = resolve_strand_policy(config.get("strand") or None, chemistry, anchor=anchor)
+    validate_strand_policy(
+        strand,
+        anchor=anchor,
+        motif_reference=config.get("motif_reference", "fasta"),
+        motif=config.get("motif"),
+    )
+
+
+def pipeline_prepare_args(config) -> str:
+    """``--chemistry`` plus every :data:`PIPELINE_PREPARE_FLAGS` key that is set."""
+    parts = []
+    chemistry = config.get("chemistry") or None
+    if chemistry is not None:
+        parts.append(f"--chemistry {chemistry}")
+    for key, flag in PIPELINE_PREPARE_FLAGS.items():
+        value = config.get(key)
+        if value is None or value == "":
+            continue
+        parts.append(f"{flag} {value}")
+    return " ".join(parts)
+
+
+def pipeline_refiner_lookahead(config) -> int | None:
+    """The k-mer lookahead the prepare jobs will run with, or ``None`` (no refiner).
+
+    Resolved the way ``data prepare`` resolves it from what the pipeline
+    forwards: the chemistry preset decides whether refinement is on and which
+    table it uses (:func:`preset_defaults`, :func:`enforce_chemistry`), and
+    ``kmer_center_idx`` the center. Unset, ``rna004``/no chemistry use the
+    midpoint; ``dna-r10``/``custom`` use whichever of the midpoint and the
+    table's dominant base gives the larger reach, which is exact once those
+    chemistries default to the dominant base (#514 S11) and conservative
+    before. ``data prepare`` re-checks the window it actually uses.
+    """
+    from leech.leakage import refiner_lookahead, table_kmer_len
+
+    chemistry = config.get("chemistry") or None
+    kmer_table = config.get("kmer_table") or None
+    kmer_table = Path(kmer_table) if kmer_table is not None else None
+    reverse, refine = preset_defaults(
+        chemistry,
+        True,
+        True,
+        kmer_table,
+        reverse_explicit=False,
+        refine_explicit=False,
+    )
+    if not refine:
+        return None
+    if chemistry is None:
+        # What enforce_chemistry resolves too, without its run-time warning.
+        from leech.data import get_kmer_table
+
+        table = kmer_table if kmer_table is not None else get_kmer_table()
+    else:
+        table = enforce_chemistry(chemistry, reverse, refine, kmer_table)
+    if table is None:
+        return None
+    kmer_len = table_kmer_len(table)
+    center = config.get("kmer_center_idx")
+    if center is not None:
+        return refiner_lookahead(kmer_len, int(center))
+    if chemistry in ("dna-r10", "custom"):
+        # Whichever of the midpoint and the table's dominant base leaves more
+        # bases to the right: the larger reach, so the pre-flight never clears
+        # a window prepare would refuse.
+        import escapepod
+
+        dominant = int(escapepod.KmerTable.from_file(str(table)).dominant_base)
+        return refiner_lookahead(kmer_len, min(kmer_len // 2, dominant))
+    return refiner_lookahead(kmer_len, None)
+
+
+def pipeline_rate_floor(config) -> float | None:
+    """``min_samples_per_base`` from config, else the chemistry's measured floor."""
+    value = config.get("min_samples_per_base")
+    if value is not None and value != "":
+        return float(value)
+    bounds = samples_per_base_bounds(config.get("chemistry") or None)
+    return bounds[0] if bounds is not None else None

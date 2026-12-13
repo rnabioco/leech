@@ -58,6 +58,48 @@ samples:
     amino_acid: "Ala"
 ```
 
+### Chemistry and DNA runs
+
+`chemistry` (`rna004`, `dna-r10`, `custom`) is forwarded to every `leech data
+prepare` rule, together with these keys when set: `strand`, `kmer_table`,
+`kmer_center_idx`, `min_samples_per_base`, `max_samples_per_base`,
+`focus_positions` and `max_chunks_per_read`. A key left unset or `null` is not
+passed, so `data prepare` resolves it from the chemistry exactly as on the
+command line (see [Signal orientation](data_preparation.md#signal-orientation)). Leaving every
+key unset keeps the historical direct-RNA behaviour.
+
+The DAG build checks the chemistry before submitting any job
+(rnabioco/leech#514):
+
+- A DNA `base_calling_model` with no `chemistry` is refused. The implicit
+  defaults are direct RNA (reversed signal, RNA004 level table).
+- A `chemistry` that contradicts `base_calling_model` is refused, for example
+  `rna004` with `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`. This is the same pattern
+  `data prepare` later checks against the BAM header, but it fails before
+  basecalling rather than after.
+- The resolved strand policy must suit the rest of the config. `dna-r10`
+  defaults to `strand: both`, which searches the motif on each read's own
+  strand and so needs `motif_reference: bam`.
+- With `label_divergence_position` set, the pre-flight uses the chemistry's
+  level table and rate floor. `dna-r10` has no measured floor, so it needs
+  `min_samples_per_base`.
+
+Alignment needs no change for DNA. `align_rebasecalled` already runs
+`minimap2 -ax map-ont -y --MD`. That command writes MD, so each read's
+reference comes from the BAM and no genome FASTA is loaded. `-y` carries
+`mv`/`ns` over, and leech orients minus-strand reads itself.
+
+`config/samples-dna-r10.yaml` is a complete overlay for a CpG 5mC experiment:
+a DNA basecaller, `chemistry: dna-r10`, motif `CG` searched on the read
+strand, and two runs per class for the run-held-out split. Run it in place of
+the samples file:
+
+```bash
+cd pipeline
+uv run --extra pipeline snakemake -s workflow/Snakefile \
+  --configfile config/config.yaml config/samples-dna-r10.yaml --dry-run
+```
+
 ### Label divergence
 
 `label_divergence_position` is a **required** key (rnabioco/leech#402): where the

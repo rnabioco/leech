@@ -360,25 +360,35 @@ def build_spill_dir_arg():
 
 
 def build_chemistry_arg():
-    """Render `--chemistry <name>` from config `chemistry`, or "" when unset.
+    """Render `--chemistry <name>` and the chemistry's contract flags, or "".
 
-    One of rna004, dna-r10, custom (rnabioco/leech#148). It sets signal
-    reversal and refinement together, so a DNA run no longer gets RNA defaults
-    silently. Unset renders nothing: `data prepare` keeps the legacy direct-RNA
-    behaviour and warns that it is assuming it. A `--kmer-table` has no config
-    key here, so dna-r10 runs without refinement and `custom` refinement is
-    unavailable through the pipeline.
+    `chemistry` is one of rna004, dna-r10, custom (rnabioco/leech#148). Next to
+    it, `strand`, `kmer_table`, `kmer_center_idx`, `min_samples_per_base` and
+    `max_samples_per_base` are forwarded when set (rnabioco/leech#514 S12);
+    unset, `data prepare` resolves each from the chemistry exactly as on the
+    command line. All unset renders nothing: the legacy direct-RNA behaviour,
+    with the warning `data prepare` gives for it. Shared by every rule that runs
+    `leech data prepare`, so the four prepare rules cannot drift apart. The
+    values are checked once, at DAG build, by `check_chemistry_config`.
     """
-    chemistry = config.get("chemistry", None)
-    if not chemistry:
-        return ""
-    from leech.chemistry import CHEMISTRIES
+    from leech.chemistry import pipeline_prepare_args
 
-    if chemistry not in CHEMISTRIES:
-        raise WorkflowError(
-            f"config 'chemistry' must be one of {', '.join(CHEMISTRIES)}; got {chemistry!r}"
-        )
-    return f"--chemistry {chemistry}"
+    return pipeline_prepare_args(config)
+
+
+def check_chemistry_config():
+    """DAG-build pre-flight: refuse a chemistry the data or config contradicts.
+
+    `chemistry` against `base_calling_model` (the BAM header the prepare jobs
+    will verify against, since this pipeline basecalls its own BAMs), and the
+    resolved strand policy against `motif_reference`. Raises before any job.
+    """
+    from leech.chemistry import check_pipeline_chemistry
+
+    try:
+        check_pipeline_chemistry(config)
+    except ValueError as exc:
+        raise WorkflowError(str(exc))
 
 
 def build_divergence_arg():
@@ -452,5 +462,7 @@ def require_config(key):
     return config[key]
 
 
-# Evaluated at DAG build, before any job is submitted (rnabioco/leech#402).
+# Evaluated at DAG build, before any job is submitted (rnabioco/leech#402,
+# rnabioco/leech#514 S12).
+check_chemistry_config()
 check_label_divergence_config()

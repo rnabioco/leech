@@ -1,0 +1,80 @@
+# Leech Pipeline - DNA (R10.4.1) example (rnabioco/leech#514 S12)
+# ================================================================
+# An overlay on config/config.yaml for a DNA modified-base experiment: a matched
+# pair of runs, one modified and one not (e.g. M.SssI-treated vs PCR-amplified
+# DNA for CpG 5mC). Use it in place of samples-alpine.yaml:
+#
+#   cd pipeline
+#   uv run --extra pipeline snakemake -s workflow/Snakefile \
+#     --configfile config/config.yaml config/samples-dna-r10.yaml --dry-run
+#
+# Every key here overrides config/config.yaml; anything not set keeps its value
+# there. Paths below are placeholders.
+
+project_name: "dna-5mc-example"
+
+# ----------------------------------------------------------------------------
+# Chemistry: forward signal, refinement against the R10.4.1 level table,
+# both strands oriented (minus-strand reads are about half of a DNA run).
+# ----------------------------------------------------------------------------
+chemistry: dna-r10
+# Must match the chemistry: a dna_r10.4.1_e8.2_400bps model. A contradiction
+# is refused when the workflow is parsed, before any job is submitted.
+base_calling_model: "dna_r10.4.1_e8.2_400bps_sup@v5.0.0"
+modifications: ""
+# null = the chemistry default (both for dna-r10). `both` needs the motif
+# searched on the read's own strand, i.e. motif_reference: bam.
+strand: null
+# null = the chemistry default. With leech's bundled R10.4.1 table (#514 S11)
+# that is the table at its dominant base; before it, dna-r10 does not refine
+# unless a table is given here.
+kmer_table: null
+kmer_center_idx: null
+# DNA runs ~10-12 samples/base (R10.4.1 at 4-5 kHz, ~400 bases/s); there is no
+# measured default, so the label-divergence guard and the base-defined window
+# need it stated. 8 leaves headroom for fast reads.
+min_samples_per_base: 8
+max_samples_per_base: null
+# Genome-scale site selection (#514 S9): a BED of sites restricts the CpG focus
+# bases (null = every match), and a per-read cap keeps a long read from
+# dominating (null = the chemistry default, 15 for dna-r10; 0 = no cap).
+focus_positions: null
+max_chunks_per_read: null
+
+# ----------------------------------------------------------------------------
+# Sites: CpG, focus on the C, searched on the read strand.
+# ----------------------------------------------------------------------------
+motif: "CG"
+motif_offset: 0
+motif_reference: "bam"
+# Alignment target for minimap2 (which writes MD, so leech resolves each read's
+# reference from it; no whole-genome FASTA is loaded).
+reference: "/path/to/reference/genome.fa"
+reference_fasta: null
+# Labels here are not defined by library chemistry.
+label_divergence_position: null
+# ~11 samples/base: 225 samples is ~20 bases either side.
+chunk_context: [225, 225]
+
+comparison_spec_file: "config/comparisons_dna_5mc.tsv"
+
+# ConvLSTMDwell is the DNA baseline (#514 D8); the RNA004 motor-region
+# geometry in tcn_dwell_residual_motor.toml is not offered for DNA.
+model: "ConvLSTMDwell"
+compare_models: false
+
+# The default split holds a whole run per class out as test (split_mode:
+# run_holdout, rnabioco/leech#394), so each class needs at least two runs.
+samples:
+  unmodified_pcr_run1:
+    pod5: "/path/to/pod5/unmodified_pcr_run1/pod5_pass"
+    label: "unmodified"
+  unmodified_pcr_run2:
+    pod5: "/path/to/pod5/unmodified_pcr_run2/pod5_pass"
+    label: "unmodified"
+  methylated_msssi_run1:
+    pod5: "/path/to/pod5/methylated_msssi_run1/pod5_pass"
+    label: "5mC"
+  methylated_msssi_run2:
+    pod5: "/path/to/pod5/methylated_msssi_run2/pod5_pass"
+    label: "5mC"
