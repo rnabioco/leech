@@ -61,6 +61,11 @@ jobs:
       - name: Run type check
         run: uv run --no-sync ty check src/leech/
 
+      - name: Run vulture (dead code)
+        # ruff and ty have no unreachable-code rule; --min-confidence 100 reports
+        # only provably dead code, so no whitelist is needed.
+        run: uv run --no-sync vulture src/ --min-confidence 100
+
   rust-lint:
     name: Rust lint + test (fmt + clippy + cargo test)
     runs-on: ubuntu-latest
