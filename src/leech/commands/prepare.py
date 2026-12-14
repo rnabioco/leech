@@ -197,19 +197,173 @@ def handle_prepare(
     Returns:
         Dictionary with extraction statistics
     """
-    import numpy as np
 
-    from leech.chunking import ChunkSpool, default_signal_len_for_bases_context
-    from leech.configs import ChunkConfig, LabelConfig, MotifConfig, PrepareConfig, SignalConfig
+    resolved_feature_channels = _resolve_feature_channels(feature_channels)
+
+    if signal_context_bases is not None and signal_context is not None:
+        raise ValueError("--signal-context and --signal-context-bases are mutually exclusive")
+
+    kmer_table, kmer_center_idx = _resolve_chemistry(
+        chemistry, reverse_signal, refine_signal_map, kmer_table, kmer_center_idx
+    )
+    strand = _resolve_strand(strand, chemistry, anchor, motif_reference, motif, focus_tsv)
+    max_chunks_per_read, focus_sites = _resolve_focus_selection(
+        motif, focus_positions, anchor, max_chunks_per_read, chemistry
+    )
+    rate_floor, rate_ceiling = _resolve_rate_bounds(
+        chemistry,
+        min_samples_per_base,
+        max_samples_per_base,
+        label_divergence_position,
+        signal_context_bases,
+    )
+    chemistry_verification, basecaller_provenance = _verify_data_provenance(chemistry, pod5, bam)
+    resolved_signal_len = _resolve_signal_window(
+        signal_context_bases, signal_len, rate_ceiling, chemistry
+    )
+    label_divergence_block = _check_label_divergence(
+        label_divergence_position=label_divergence_position,
+        allow_window_past_divergence=allow_window_past_divergence,
+        refine_signal_map=refine_signal_map,
+        kmer_table=kmer_table,
+        kmer_center_idx=kmer_center_idx,
+        motif=motif,
+        motif_offset=motif_offset,
+        focus_tsv=focus_tsv,
+        feature_start=feature_start,
+        feature_end=feature_end,
+        base_justify=base_justify,
+        signal_context=signal_context,
+        signal_context_bases=signal_context_bases,
+        rate_floor=rate_floor,
+        feature_channels=resolved_feature_channels,
+        mask_seq_side=mask_seq_side,
+    )
+    samples_per_base_block = _measure_samples_per_base(
+        bam, rate_floor, rate_ceiling, label_divergence_position, signal_context_bases
+    )
+
+    logger.info(f"Preparing data from {pod5} and {bam}")
+    logger.info(f"Motif reference mode: {motif_reference}")
+    logger.info(f"Anchor mode: {anchor}, Signal norm: {signal_norm}")
+
+    signal_refiner, kmer_table = _build_signal_refiner(
+        refine_signal_map, kmer_table, scale_iters, kmer_center_idx
+    )
+    # `workers` sets the number of batches in flight on the parallel
+    # dispatcher, at every value including 1 (issue #275) -- clamp a
+    # nonpositive value rather than handing mp.Pool/ThreadPoolExecutor a
+    # `processes`/`max_workers` of 0, which raises.
+    workers = max(1, workers)
+    logger.info(f"{workers} batch(es) in flight, {chunk_size} reads per batch")
+    if recover_softclip_signal:
+        logger.info(
+            "--recover-softclip-signal is not implemented in the Rust extraction "
+            "path, so preparation will use the Python multiprocessing workers. "
+            "Chunks are correct either way; this only costs throughput."
+        )
+    if mask_seq_side is not None:
+        logger.info(
+            f"Masking sequence-branch bases {mask_seq_side} of the focus base "
+            "(--mask-seq-left-of-focus/--mask-seq-right-of-focus); this is not "
+            "implemented in the Rust extraction path, so preparation will use "
+            "the Python multiprocessing workers."
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    focus_map = _load_focus_map(focus_tsv)
+    reference_sequences = _load_reference_sequences(
+        bam, reference_fasta, focus_map, motif_reference, motif
+    )
+
+    config = _build_prepare_config(
+        pod5=pod5,
+        reverse_signal=reverse_signal,
+        anchor=anchor,
+        signal_norm=signal_norm,
+        pa_mean=pa_mean,
+        pa_stdev=pa_stdev,
+        refine_signal_map=refine_signal_map,
+        scale_iters=scale_iters,
+        signal_refiner=signal_refiner,
+        kmer_table=kmer_table,
+        feature_channels=resolved_feature_channels,
+        motif=motif,
+        motif_offset=motif_offset,
+        motif_reference=motif_reference,
+        reference_sequences=reference_sequences,
+        skip_motif_indels=skip_motif_indels,
+        require_query_mapping=require_query_mapping,
+        focus_sites=focus_sites,
+        max_chunks_per_read=max_chunks_per_read,
+        seed=seed,
+        base_justify=base_justify,
+        feature_start=feature_start,
+        feature_end=feature_end,
+        signal_context=signal_context,
+        recover_softclip_signal=recover_softclip_signal,
+        signal_context_bases=signal_context_bases,
+        resolved_signal_len=resolved_signal_len,
+        mask_seq_side=mask_seq_side,
+        label=label,
+        focus_map=focus_map,
+        reference_fasta=reference_fasta,
+        label_divergence_block=label_divergence_block,
+        samples_per_base_block=samples_per_base_block,
+        chemistry=chemistry,
+        chemistry_verification=chemistry_verification,
+        basecaller_provenance=basecaller_provenance,
+        strand=strand,
+    )
+
+    prepare_config_path = _write_prepare_config(config, output_dir)
+
+    result = _extract_and_write(
+        config=config,
+        bam=bam,
+        output_dir=output_dir,
+        prepare_config_path=prepare_config_path,
+        spill_dir=spill_dir,
+        label_quality_table=label_quality_table,
+        compress=compress,
+        workers=workers,
+        chunk_size=chunk_size,
+        min_mapq=min_mapq,
+        backend=backend,
+        seed=seed,
+        no_split=no_split,
+        train_split=train_split,
+        val_split=val_split,
+    )
+
+    # Zero chunks fails the run rather than warning and returning (issue
+    # #265). The branch in `_extract_and_write` already raises earlier with
+    # richer stats attached, so this check is not reachable as the code stands
+    # today. It is kept as a general safety net rather than removed:
+    # `handle_prepare` should never silently exit 0 on a run that produced
+    # nothing, and a future code path that forgets its own zero-chunk guard
+    # would otherwise reach `_display_prepare_results` below and divide by
+    # zero on the split percentages.
+    if result.get("n_chunks", 0) == 0:
+        raise RuntimeError(
+            f"0 chunks extracted. Common causes: indels at motif site, "
+            f"insufficient context, or MAPQ filtering (--min-mapq={min_mapq})."
+        )
+
+    # Display results
+    _display_prepare_results(result, no_split)
+
+    return result
+
+
+def _resolve_feature_channels(feature_channels: list[str] | None) -> list[str]:
+    """Expand/validate ``--feature-channels`` (issue #358), before any read is touched."""
     from leech.constants import (
         ALL_FEATURE_CHANNELS,
         DEFAULT_FEATURE_CHANNELS,
-        DEFAULT_SIGNAL_CONTEXT,
         validate_feature_channels,
     )
-    from leech.io import get_reference_sequences
-    from leech.preparation import prepare_training_data_parallel, write_splits
-    from leech.seeding import setup_random_seed
 
     # "all" is only special as the sole token (issue #358 follow-up: channel
     # ablation) -- a list that merely contains it alongside real names falls
@@ -226,12 +380,19 @@ def handle_prepare(
     # inside a worker, is a much worse failure than a `ValueError` up front.
     validate_feature_channels(resolved_feature_channels)
     logger.info(f"Feature channels ({len(resolved_feature_channels)}): {resolved_feature_channels}")
+    return resolved_feature_channels
 
-    if signal_context_bases is not None and signal_context is not None:
-        raise ValueError("--signal-context and --signal-context-bases are mutually exclusive")
 
-    # Chemistry guard (issue #148): contradictions and a missing level table
-    # fail here; the implicit direct-RNA defaults warn.
+def _resolve_chemistry(
+    chemistry: str | None,
+    reverse_signal: bool,
+    refine_signal_map: bool,
+    kmer_table: Path | None,
+    kmer_center_idx: int | None,
+) -> tuple[Path | None, int | None]:
+    """Chemistry guard (issue #148) plus the k-mer centre index (issue #514 D4/S11)."""
+    # Contradictions and a missing level table fail here; the implicit
+    # direct-RNA defaults warn.
     from leech.chemistry import enforce_chemistry
 
     kmer_table = enforce_chemistry(chemistry, reverse_signal, refine_signal_map, kmer_table)
@@ -242,9 +403,18 @@ def handle_prepare(
         from leech.chemistry import resolve_chemistry_center_idx
 
         kmer_center_idx = resolve_chemistry_center_idx(chemistry, kmer_table, kmer_center_idx)
+    return kmer_table, kmer_center_idx
 
-    # Strand policy (issue #514 D6/S8): resolved from the chemistry when unset,
-    # checked against anchoring and the motif searcher before any read is read.
+
+def _resolve_strand(
+    strand: str | None,
+    chemistry: str | None,
+    anchor: str,
+    motif_reference: str,
+    motif: str | None,
+    focus_tsv: Path | None,
+) -> str:
+    """Strand policy (issue #514 D6/S8), checked before any read is read."""
     from leech.io.orientation import resolve_strand_policy, validate_strand_policy
 
     strand = resolve_strand_policy(strand, chemistry, anchor=anchor)
@@ -255,9 +425,17 @@ def handle_prepare(
         motif=None if focus_tsv is not None else motif,
     )
     logger.info(f"Strand policy: {strand}")
+    return strand
 
-    # Genome-scale focus selection (issue #514 S9): IUPAC motifs, a BED of
-    # sites, and a per-read cap, all applied in find_focus_bases.
+
+def _resolve_focus_selection(
+    motif: str | None,
+    focus_positions: Path | None,
+    anchor: str,
+    max_chunks_per_read: int | None,
+    chemistry: str | None,
+) -> tuple[int | None, Any]:
+    """Genome-scale focus selection (issue #514 S9): motif, BED sites, per-read cap."""
     from leech.io.focus_positions import FocusPositions, default_max_chunks_per_read
     from leech.io.motif_search import validate_motif
 
@@ -281,9 +459,20 @@ def handle_prepare(
     logger.info(
         "Max chunks per read: " + (str(max_chunks_per_read) if max_chunks_per_read else "no cap")
     )
+    return max_chunks_per_read, focus_sites
 
-    # Translocation-rate bounds (issue #514 S7): per chemistry, never inherited
-    # across them. DNA has none measured, so a path that needs one is explicit.
+
+def _resolve_rate_bounds(
+    chemistry: str | None,
+    min_samples_per_base: float | None,
+    max_samples_per_base: float | None,
+    label_divergence_position: int | None,
+    signal_context_bases: tuple[int, int] | None,
+) -> tuple[float | None, float | None]:
+    """Translocation-rate bounds (issue #514 S7): per chemistry, never inherited across them.
+
+    DNA has none measured, so a path that needs one is explicit.
+    """
     from leech.chemistry import samples_per_base_bounds
 
     chem_bounds = samples_per_base_bounds(chemistry)
@@ -309,10 +498,14 @@ def handle_prepare(
             "~11 samples/base). Pass --min-samples-per-base, or use --signal-context-bases, "
             "which is exact."
         )
+    return rate_floor, rate_ceiling
 
-    # Then against the data itself (issue #514 S5): POD5 run info and the BAM
-    # header's basecaller model. A contradiction raises, and so does DNA data
-    # with no --chemistry; missing metadata is recorded as unverified.
+
+def _verify_data_provenance(chemistry: str | None, pod5: Path, bam: Path) -> tuple[dict, dict]:
+    """Check the chemistry against the data (issue #514 S5) and read the basecaller (#399)."""
+    # POD5 run info and the BAM header's basecaller model. A contradiction
+    # raises, and so does DNA data with no --chemistry; missing metadata is
+    # recorded as unverified.
     from leech.chemistry import verify_chemistry_against_data
 
     chemistry_verification = verify_chemistry_against_data(chemistry, pod5, bam)
@@ -326,6 +519,17 @@ def handle_prepare(
         logger.warning(
             "The BAM header names no basecaller model; prepare_config.json will record none."
         )
+    return chemistry_verification, basecaller_provenance
+
+
+def _resolve_signal_window(
+    signal_context_bases: tuple[int, int] | None,
+    signal_len: int | None,
+    rate_ceiling: float | None,
+    chemistry: str | None,
+) -> int | None:
+    """Resolve the fixed ``signal_len`` of a base-defined window (None for sample windows)."""
+    from leech.chunking import default_signal_len_for_bases_context
 
     resolved_signal_len: int | None = None
     if signal_context_bases is not None:
@@ -366,10 +570,35 @@ def handle_prepare(
                 else " (explicit --signal-len)"
             )
         )
+    return resolved_signal_len
 
-    # Label-divergence guard (issue #402). Runs here, beside the guards above and
-    # before the reference is loaded or any read is opened, so callers that
-    # bypass click (Snakemake rules, notebooks) get the same refusal.
+
+def _check_label_divergence(
+    *,
+    label_divergence_position: int | None,
+    allow_window_past_divergence: bool,
+    refine_signal_map: bool,
+    kmer_table: Path | None,
+    kmer_center_idx: int | None,
+    motif: str | None,
+    motif_offset: int,
+    focus_tsv: Path | None,
+    feature_start: int | None,
+    feature_end: int | None,
+    base_justify: str,
+    signal_context: tuple[int, int] | None,
+    signal_context_bases: tuple[int, int] | None,
+    rate_floor: float | None,
+    feature_channels: list[str],
+    mask_seq_side: str | None,
+) -> dict | None:
+    """Label-divergence guard (issue #402).
+
+    Must run before the reference is loaded or any read is opened, so callers
+    that bypass click (Snakemake rules, notebooks) get the same refusal.
+    """
+    from leech.constants import DEFAULT_SIGNAL_CONTEXT
+
     label_divergence_block: dict | None = None
     if label_divergence_position is not None:
         from leech import leakage
@@ -395,7 +624,7 @@ def handle_prepare(
             signal_context_bases=signal_context_bases,
             **({"rate_floor": rate_floor} if rate_floor is not None else {}),  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
             lookahead=lookahead,
-            feature_channels=resolved_feature_channels,
+            feature_channels=feature_channels,
             mask_seq_side=mask_seq_side,
         )
         logger.info(
@@ -407,8 +636,17 @@ def handle_prepare(
         raise ValueError(
             "--allow-window-past-divergence has no effect without --label-divergence-position"
         )
+    return label_divergence_block
 
-    # Measure what the data actually did and refuse a floor it contradicts.
+
+def _measure_samples_per_base(
+    bam: Path,
+    rate_floor: float | None,
+    rate_ceiling: float | None,
+    label_divergence_position: int | None,
+    signal_context_bases: tuple[int, int] | None,
+) -> dict:
+    """Measure what the data actually did and refuse a floor it contradicts."""
     from leech.io.bam_reader import measure_samples_per_base
 
     measured_rate = measure_samples_per_base(bam)
@@ -440,12 +678,16 @@ def handle_prepare(
                 "the window reaches further than the guard cleared. Use --signal-context-bases "
                 "(exact), or pass a --min-samples-per-base the data respects."
             )
+    return samples_per_base_block
 
-    logger.info(f"Preparing data from {pod5} and {bam}")
-    logger.info(f"Motif reference mode: {motif_reference}")
-    logger.info(f"Anchor mode: {anchor}, Signal norm: {signal_norm}")
 
-    # Setup signal refiner if requested
+def _build_signal_refiner(
+    refine_signal_map: bool,
+    kmer_table: Path | None,
+    scale_iters: int,
+    kmer_center_idx: int | None,
+) -> tuple[Any, Path | None]:
+    """Build the signal refiner if requested; returns ``(refiner, resolved kmer_table)``."""
     signal_refiner = None
     if refine_signal_map:
         from leech.signal_refine import SigMapRefiner
@@ -462,44 +704,41 @@ def handle_prepare(
             f"(scale_iters={scale_iters}, half_bandwidth={signal_refiner.half_bandwidth}, "
             f"kmer_len={signal_refiner.kmer_len}, center_idx={signal_refiner.center_idx})"
         )
-    # `workers` sets the number of batches in flight on the parallel
-    # dispatcher, at every value including 1 (issue #275) -- clamp a
-    # nonpositive value rather than handing mp.Pool/ThreadPoolExecutor a
-    # `processes`/`max_workers` of 0, which raises.
-    workers = max(1, workers)
-    logger.info(f"{workers} batch(es) in flight, {chunk_size} reads per batch")
-    if recover_softclip_signal:
-        logger.info(
-            "--recover-softclip-signal is not implemented in the Rust extraction "
-            "path, so preparation will use the Python multiprocessing workers. "
-            "Chunks are correct either way; this only costs throughput."
-        )
-    if mask_seq_side is not None:
-        logger.info(
-            f"Masking sequence-branch bases {mask_seq_side} of the focus base "
-            "(--mask-seq-left-of-focus/--mask-seq-right-of-focus); this is not "
-            "implemented in the Rust extraction path, so preparation will use "
-            "the Python multiprocessing workers."
-        )
+    return signal_refiner, kmer_table
 
-    output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Parse the focus TSV (per-read labels + externally-anchored chunks).
-    # Columns: `read_id`, `label_int`, `anchor_sample`. Tab-separated, one
-    # header row. When set, this short-circuits motif search entirely, so
-    # we skip loading reference sequences below.
+def _load_focus_map(focus_tsv: Path | None) -> dict[str, tuple[int, int]] | None:
+    """Parse the focus TSV (per-read labels + externally-anchored chunks).
+
+    Columns: ``read_id``, ``label_int``, ``anchor_sample``. Tab-separated, one
+    header row. When set, this short-circuits motif search entirely, so the
+    reference sequences are not loaded.
+    """
     focus_map: dict[str, tuple[int, int]] | None = None
     if focus_tsv is not None:
         focus_map = _load_focus_tsv(focus_tsv)
         logger.info(f"Focus-mode: {len(focus_map)} per-read entries loaded from {focus_tsv}")
+    return focus_map
 
-    # Load reference sequences if using reference-based motif search.
-    # Focus mode bypasses motif search, so skip this step to avoid
-    # requiring a reference FASTA that isn't needed anyway.
-    # Without a motif nothing searches the reference, and with --reference-fasta
-    # given per-read references resolve from MD or one indexed slice at a time
-    # -- so a genome is never held in memory for an all-bases or
-    # --focus-positions run (#514 S9). Header-embedded references still load.
+
+def _load_reference_sequences(
+    bam: Path,
+    reference_fasta: Path | None,
+    focus_map: dict[str, tuple[int, int]] | None,
+    motif_reference: str,
+    motif: str | None,
+) -> Any:
+    """Load reference sequences if using reference-based motif search.
+
+    Focus mode bypasses motif search, so this is skipped to avoid requiring a
+    reference FASTA that isn't needed anyway. Without a motif nothing searches
+    the reference, and with --reference-fasta given per-read references
+    resolve from MD or one indexed slice at a time -- so a genome is never held
+    in memory for an all-bases or --focus-positions run (#514 S9).
+    Header-embedded references still load.
+    """
+    from leech.io import get_reference_sequences
+
     reference_sequences = None
     if (
         focus_map is None
@@ -508,9 +747,54 @@ def handle_prepare(
     ):
         logger.info("Loading reference sequences for reference-based motif search")
         reference_sequences = get_reference_sequences(bam, reference_fasta)
+    return reference_sequences
 
-    # Construct PrepareConfig from CLI kwargs
-    config = PrepareConfig(
+
+def _build_prepare_config(
+    *,
+    pod5: Path,
+    reverse_signal: bool,
+    anchor: str,
+    signal_norm: str,
+    pa_mean: float | None,
+    pa_stdev: float | None,
+    refine_signal_map: bool,
+    scale_iters: int,
+    signal_refiner: Any,
+    kmer_table: Path | None,
+    feature_channels: list[str],
+    motif: str | None,
+    motif_offset: int,
+    motif_reference: str,
+    reference_sequences: Any,
+    skip_motif_indels: bool,
+    require_query_mapping: bool,
+    focus_sites: Any,
+    max_chunks_per_read: int | None,
+    seed: int | None,
+    base_justify: str,
+    feature_start: int | None,
+    feature_end: int | None,
+    signal_context: tuple[int, int] | None,
+    recover_softclip_signal: bool,
+    signal_context_bases: tuple[int, int] | None,
+    resolved_signal_len: int | None,
+    mask_seq_side: str | None,
+    label: str | None,
+    focus_map: dict[str, tuple[int, int]] | None,
+    reference_fasta: Path | None,
+    label_divergence_block: dict | None,
+    samples_per_base_block: dict,
+    chemistry: str | None,
+    chemistry_verification: dict,
+    basecaller_provenance: dict,
+    strand: str,
+) -> Any:
+    """Construct the ``PrepareConfig`` from the resolved handler arguments."""
+    from leech.configs import ChunkConfig, LabelConfig, MotifConfig, PrepareConfig, SignalConfig
+    from leech.constants import DEFAULT_SIGNAL_CONTEXT
+
+    return PrepareConfig(
         pod5_path=pod5,
         signal=SignalConfig(
             reverse_signal=reverse_signal,
@@ -528,12 +812,12 @@ def handle_prepare(
             refine_half_bandwidth=(
                 signal_refiner.half_bandwidth if signal_refiner is not None else 5
             ),
-            refine_kmer_center_idx=(  # ty: ignore[invalid-argument-type]  # Optional/union narrowed by earlier validation, not visible to ty
+            refine_kmer_center_idx=(
                 signal_refiner.center_idx if signal_refiner is not None else -1
             ),
             signal_refiner=signal_refiner,
             kmer_table_path=kmer_table if refine_signal_map else None,
-            feature_channels=resolved_feature_channels,
+            feature_channels=feature_channels,
         ),
         motif=MotifConfig(
             motif=motif,
@@ -572,7 +856,9 @@ def handle_prepare(
         strand=strand,
     )
 
-    # Write preparation config sidecar for downstream provenance
+
+def _write_prepare_config(config: Any, output_dir: Path) -> Path:
+    """Write the preparation-config sidecar for downstream provenance."""
     import json as _json
 
     prepare_config_path = output_dir / "prepare_config.json"
@@ -589,6 +875,35 @@ def handle_prepare(
         f"Feature window: [{_fs:+d}, {_fe:+d}] relative to the focus base, "
         f"{_fw} bases wide (kmer_context={config.chunk.kmer_context})"
     )
+    return prepare_config_path
+
+
+def _extract_and_write(
+    *,
+    config: Any,
+    bam: Path,
+    output_dir: Path,
+    prepare_config_path: Path,
+    spill_dir: Path | None,
+    label_quality_table: Path | None,
+    compress: bool,
+    workers: int,
+    chunk_size: int,
+    min_mapq: int,
+    backend: str,
+    seed: int | None,
+    no_split: bool,
+    train_split: float,
+    val_split: float,
+) -> dict[str, Any]:
+    """Extract chunks into a spool, finish the sidecar, and write the corpus files."""
+    import json as _json
+
+    import numpy as np
+
+    from leech.chunking import ChunkSpool
+    from leech.preparation import prepare_training_data_parallel, write_splits
+    from leech.seeding import setup_random_seed
 
     # Extract chunks. Every worker count, including 1, goes through the same
     # parallel dispatcher (issue #275) -- `prepare_training_data_parallel`
@@ -719,23 +1034,6 @@ def handle_prepare(
                 "n_test": len(written.get("test", ())),
                 "cl_fraction": cl_fraction,
             }
-
-    # Zero chunks fails the run rather than warning and returning (issue
-    # #265). The branch above already raises earlier with richer stats
-    # attached, so this check is not reachable as the code stands today. It
-    # is kept as a general safety net rather than removed: `handle_prepare`
-    # should never silently exit 0 on a run that produced nothing, and a
-    # future code path that forgets its own zero-chunk guard would otherwise
-    # reach `_display_prepare_results` below and divide by zero on the split
-    # percentages.
-    if result.get("n_chunks", 0) == 0:
-        raise RuntimeError(
-            f"0 chunks extracted. Common causes: indels at motif site, "
-            f"insufficient context, or MAPQ filtering (--min-mapq={min_mapq})."
-        )
-
-    # Display results
-    _display_prepare_results(result, no_split)
 
     return result
 
