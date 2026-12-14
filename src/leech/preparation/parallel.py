@@ -65,25 +65,13 @@ from leech.io.motif_search import MotifMatch, MotifSearcher
 from leech.io.orientation import orient_read_info, stamp_orientation
 from leech.io.pod5_reader import read_pod5_signals_batch_cached
 from leech.preparation.reader import build_leech_read
+from leech.refine_tally import (
+    MAX_FAILED_READ_FRACTION,
+    enforce_refine_policy,
+    refine_summary,
+)
 
 logger = logging.getLogger("leech.preparation.parallel")
-
-#: Above this fraction of individual read failures, a run raises instead of
-#: finishing with a warning per failure (issue #265). A handful of indels or
-#: missing signal near the motif is normal and stays well under this; a run
-#: crossing it means something systematic broke (bad config, a corrupted
-#: POD5, a dtype mismatch reached on every read) rather than ordinary
-#: per-read dropout -- e.g. issue #185's real backend divergence moved ~1% of
-#: reads and was treated as a serious bug. 50% is deliberately generous so a
-#: legitimately strict motif/config never trips it by accident, while a run
-#: this broken cannot masquerade as "0 chunks extracted" plus N warnings in
-#: an sbatch log.
-#:
-#: The fraction is taken over the reads actually ATTEMPTED -- reads the POD5
-#: has no signal for are excluded from both the numerator and the denominator
-#: (issue #325), since a POD5 pre-filtered to a subset of the BAM is a
-#: supported pairing and routinely accounts for most of the BAM.
-MAX_FAILED_READ_FRACTION = 0.5
 
 
 class BatchOutcome(NamedTuple):
@@ -1173,12 +1161,7 @@ def _refinement_summary(config, causes: Counter) -> dict:
     requested = _refinement_requested(config)
     n_failed = int(causes.get(REFINE_FAILED, 0)) if requested else 0
     reads_with_focus = int(causes.get(REFINE_ATTEMPTED, 0)) if requested else 0
-    return {
-        "requested": requested,
-        "reads_with_focus": reads_with_focus,
-        "reads_refine_failed": n_failed,
-        "refine_failed_fraction": (n_failed / reads_with_focus) if reads_with_focus else 0.0,
-    }
+    return refine_summary(requested, reads_with_focus, n_failed)
 
 
 def _check_refinement(refinement: dict, backend: str) -> None:
@@ -1193,24 +1176,20 @@ def _check_refinement(refinement: dict, backend: str) -> None:
     centre index) and the corpus is refused for the same reason a mostly-failed
     prepare is (issue #265).
     """
-    n_failed = refinement["reads_refine_failed"]
-    if not refinement["requested"] or n_failed == 0:
-        return
-    total = refinement["reads_with_focus"]
-    fraction = refinement["refine_failed_fraction"]
-    if fraction > MAX_FAILED_READ_FRACTION:
-        raise RuntimeError(
-            f"prepare failed [{backend}]: signal-map refinement failed for {n_failed}/{total} "
-            f"reads with a focus base ({100.0 * fraction:.1f}%), above the "
-            f"{100.0 * MAX_FAILED_READ_FRACTION:.0f}% threshold "
-            f"(leech.preparation.parallel.MAX_FAILED_READ_FRACTION). Their chunks would be "
-            f"cut on the unrefined move-table map. Check that --kmer-table and "
-            f"--kmer-center-idx match the chemistry, or pass --no-refine-signal-map."
-        )
-    logger.warning(
-        f"Signal-map refinement failed for {n_failed}/{total} reads with a focus base "
-        f"({100.0 * fraction:.2f}%) [{backend}]; their chunks use the unrefined move-table "
-        f"map. Recorded as 'refinement' in prepare_config.json."
+    enforce_refine_policy(
+        refinement,
+        backend,
+        command="prepare",
+        focus_noun="focus base",
+        raise_tail=(
+            "Their chunks would be cut on the unrefined move-table map. Check that "
+            "--kmer-table and --kmer-center-idx match the chemistry, or pass "
+            "--no-refine-signal-map."
+        ),
+        warn_tail=(
+            "their chunks use the unrefined move-table map. Recorded as 'refinement' "
+            "in prepare_config.json."
+        ),
     )
 
 
