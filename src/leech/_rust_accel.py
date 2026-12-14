@@ -96,7 +96,6 @@ def python_backend_if_requested[F: Callable[..., Any]](func: F) -> F:
         return func(*args, **kwargs)
 
     return wrapper  # ty: ignore[invalid-explicit-return]
-    logger.debug("Rust acceleration not available, using pure Python fallbacks")
 
 
 def make_kmer_levels(kmer_to_level: dict[str, float] | None) -> "_RsKmerLevels | None":

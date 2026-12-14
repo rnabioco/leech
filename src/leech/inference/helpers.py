@@ -41,6 +41,7 @@ from leech.models import wide_features as _wide_features
 from leech.models.inference_wrapper import ModelInferenceWrapper, TracedModelWrapper
 from leech.models.remora_compat import RemoraModelWrapper
 from leech.preparation import encode_kmer
+from leech.refine_tally import enforce_refine_policy, refine_summary
 
 logger = logging.getLogger("leech.inference")
 
@@ -1520,12 +1521,7 @@ class RefineTally:
 
     def summary(self) -> dict:
         """The same keys prepare writes as ``refinement`` in ``prepare_config.json``."""
-        return {
-            "requested": self.requested,
-            "reads_with_focus": self.attempted,
-            "reads_refine_failed": self.failed,
-            "refine_failed_fraction": (self.failed / self.attempted) if self.attempted else 0.0,
-        }
+        return refine_summary(self.requested, self.attempted, self.failed)
 
     def report(self, backend: str) -> None:
         """Log the tally; warn on any failure; raise above ``MAX_FAILED_READ_FRACTION``.
@@ -1538,33 +1534,22 @@ class RefineTally:
         """
         if not self.requested:
             return
-        from leech.preparation.parallel import MAX_FAILED_READ_FRACTION
-
         s = self.summary()
-        total, n_failed, fraction = (
-            s["reads_with_focus"],
-            s["reads_refine_failed"],
-            s["refine_failed_fraction"],
-        )
+        total, n_failed = s["reads_with_focus"], s["reads_refine_failed"]
         logger.info(
             f"Refinement [{backend}]: failed for {n_failed}/{total} reads with a focus position"
         )
-        if n_failed == 0:
-            return
-        if fraction > MAX_FAILED_READ_FRACTION:
-            raise RuntimeError(
-                f"predict failed [{backend}]: signal-map refinement failed for "
-                f"{n_failed}/{total} reads with a focus position ({100.0 * fraction:.1f}%), "
-                f"above the {100.0 * MAX_FAILED_READ_FRACTION:.0f}% threshold "
-                f"(leech.preparation.parallel.MAX_FAILED_READ_FRACTION). Those reads were "
-                f"scored on the unrefined move-table map, not the frame the model was "
-                f"trained on; the output is not trustworthy. Check that the model's level "
-                f"table and centre index match this data's chemistry."
-            )
-        logger.warning(
-            f"Signal-map refinement failed for {n_failed}/{total} reads with a focus "
-            f"position ({100.0 * fraction:.2f}%) [{backend}]; those reads were scored on "
-            f"the unrefined move-table map."
+        enforce_refine_policy(
+            s,
+            backend,
+            command="predict",
+            focus_noun="focus position",
+            raise_tail=(
+                "Those reads were scored on the unrefined move-table map, not the frame "
+                "the model was trained on; the output is not trustworthy. Check that the "
+                "model's level table and centre index match this data's chemistry."
+            ),
+            warn_tail="those reads were scored on the unrefined move-table map.",
         )
 
 
