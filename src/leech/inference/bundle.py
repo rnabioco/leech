@@ -41,6 +41,7 @@ from leech.inference.helpers import (
     prepare_inference_features,
     validate_inference_shapes,
 )
+from leech.inference.predict_context import check_predict_deployment, resolve_predict_context
 from leech.io.bam_reader import (
     BamFilterStats,
     ReadInfo,
@@ -330,13 +331,16 @@ def run_bundle_inference(
     # The deployment contract (issue #514 S14): the stored block must agree
     # with the bundle's own config, and the model's molecule and sample rate
     # with this POD5's run info. A bundle predating S14 is legacy, unverified.
-    from leech.deployment import check_deployment_against_data, check_recorded_preprocessing
-
-    check_recorded_preprocessing(metadata.get("preprocessing"), config, source=str(bundle_path))
-    check_deployment_against_data(config, pod5_path)
+    check_predict_deployment(
+        config,
+        pod5_path,
+        recorded_preprocessing=(metadata.get("preprocessing"), str(bundle_path)),
+    )
 
     model_type = config.get("model_name", metadata.get("architecture", ""))
-    spec = InferenceSpec.from_config(
+    # Standard MM/ML when the members declare one modification and are one
+    # binary task (#514 S13/D10); aa/ac/pp are written either way.
+    spec, include_reverse, mod_tags = resolve_predict_context(
         config,
         model_type=model_type,
         motif=motif,
@@ -354,25 +358,10 @@ def run_bundle_inference(
         # dwell_template_table (issue #369). Bundles built after this fix
         # embed the table as bytes instead and never need this fallback.
         base_dir=bundle_path.parent,
+        mod_tags_for=lambda s: bundle_mod_tags(s, pairs, metadata.get("pair_labels")),
+        mod_tags_declared_by=f"the bundle's {len(pairs)} member(s)",
     )
-    # Strand policy is the model's (issue #514 S8b): a "both" model sees
-    # reverse-strand alignments, oriented into read order on every extraction
-    # path; a "forward" one (and every checkpoint predating S8) never does.
-    include_reverse = spec.strand_policy == "both"
-    logger.info(f"Strand policy (from the model): {spec.strand_policy}")
-    # Standard MM/ML when the members declare one modification and are one
-    # binary task (#514 S13/D10); aa/ac/pp are written either way.
-    mod_tags = bundle_mod_tags(spec, pairs, metadata.get("pair_labels"))
-    if mod_tags is not None:
-        logger.info(
-            f"Writing MM/ML for {mod_tags.mod_base}+{mod_tags.mod_code} "
-            f"(declared by the bundle's {len(pairs)} member(s))"
-        )
-    signal_len = spec.signal_len
-    kmer_len = spec.kmer_len
-    dwell_offset = spec.dwell_offset
-    seq_encoding = spec.seq_encoding
-    signal_kmer_context = spec.signal_kmer_context
+    # The bundle's resolved values replace the caller's (CLI-default) arguments.
     motif = spec.motif
     motif_offset = spec.motif_offset
     base_justify = spec.base_justify
@@ -380,11 +369,6 @@ def run_bundle_inference(
     reference_fasta = spec.reference_fasta
     # The bundle's own orientation, not the CLI default (#514 S2).
     reverse_signal = spec.reverse_signal
-    signal_context = spec.signal_context
-    kmer_context = spec.kmer_context
-    wide_features = spec.wide_features
-    _feature_start = spec.feature_start
-    _feature_end = spec.feature_end
 
     logger.info(f"Motif from bundle config: {motif} (offset={motif_offset})")
     logger.info(f"base_justify: {base_justify}")
@@ -395,12 +379,12 @@ def run_bundle_inference(
         f"Bundle: {metadata['architecture']}, {len(pairs)} models, v{metadata['bundle_version']}"
         f"{' (TorchScript)' if is_torchscript else ''}"
     )
-    logger.info(f"Signal context: {signal_context}, kmer_len: {kmer_len}")
-    logger.info(f"seq_encoding: {seq_encoding}, base_justify: {base_justify}")
-    _fs = _feature_start if _feature_start is not None else -kmer_context
-    _fe = _feature_end if _feature_end is not None else kmer_context
-    logger.info(f"dwell_offset: {dwell_offset}, feature window: [{_fs}, {_fe}]")
-    if _feature_start is not None or _feature_end is not None:
+    logger.info(f"Signal context: {spec.signal_context}, kmer_len: {spec.kmer_len}")
+    logger.info(f"seq_encoding: {spec.seq_encoding}, base_justify: {base_justify}")
+    _fs = spec.feature_start if spec.feature_start is not None else -spec.kmer_context
+    _fe = spec.feature_end if spec.feature_end is not None else spec.kmer_context
+    logger.info(f"dwell_offset: {spec.dwell_offset}, feature window: [{_fs}, {_fe}]")
+    if spec.feature_start is not None or spec.feature_end is not None:
         logger.info(f"Feature window: [{_fs}, {_fe}] relative to focus (width={_fe - _fs + 1})")
 
     # Select aggregation function
@@ -639,13 +623,13 @@ def run_bundle_inference(
     )
     bundle_chunk_config = ChunkConfig(
         base_justify=base_justify,
-        feature_start=_feature_start,
-        feature_end=_feature_end,
-        signal_context=signal_context,
-        kmer_context=kmer_context,
+        feature_start=spec.feature_start,
+        feature_end=spec.feature_end,
+        signal_context=spec.signal_context,
+        kmer_context=spec.kmer_context,
         recover_softclip_signal=spec.recover_softclip_signal,
         signal_context_bases=spec.signal_context_bases,
-        signal_len=signal_len,
+        signal_len=spec.signal_len,
         mask_seq_side=spec.mask_seq_side,
     )
 
@@ -688,16 +672,16 @@ def run_bundle_inference(
     _rs_kwargs: dict | None = None
     if _use_rust_extraction:
         _rs_kwargs = build_rust_extraction_kwargs(
-            signal_context=signal_context,
-            kmer_context=kmer_context,
-            signal_len=signal_len,
+            signal_context=spec.signal_context,
+            kmer_context=spec.kmer_context,
+            signal_len=spec.signal_len,
             compute_features=bundle_compute_features,
             reverse_signal=reverse_signal,
-            feature_start=_feature_start,
-            feature_end=_feature_end,
+            feature_start=spec.feature_start,
+            feature_end=spec.feature_end,
             anchor=anchor,
-            seq_encoding=seq_encoding,
-            signal_kmer_context=signal_kmer_context,
+            seq_encoding=spec.seq_encoding,
+            signal_kmer_context=spec.signal_kmer_context,
             refine_signal_map=bundle_refine,
             signal_refiner=bundle_refiner,
             refine_half_bandwidth=spec.refine_half_bandwidth,
@@ -734,21 +718,21 @@ def run_bundle_inference(
             ),
             chunk=ChunkConfig(
                 base_justify=base_justify,
-                feature_start=_feature_start,
-                feature_end=_feature_end,
-                signal_context=signal_context,
-                kmer_context=kmer_context,
+                feature_start=spec.feature_start,
+                feature_end=spec.feature_end,
+                signal_context=spec.signal_context,
+                kmer_context=spec.kmer_context,
                 recover_softclip_signal=spec.recover_softclip_signal,
                 signal_context_bases=spec.signal_context_bases,
-                signal_len=signal_len,
+                signal_len=spec.signal_len,
                 mask_seq_side=spec.mask_seq_side,
             ),
-            seq_encoding=seq_encoding,
-            signal_kmer_context=signal_kmer_context,
-            signal_len=signal_len,
-            kmer_len=kmer_len,
-            dwell_offset=dwell_offset,
-            wide_features=wide_features,
+            seq_encoding=spec.seq_encoding,
+            signal_kmer_context=spec.signal_kmer_context,
+            signal_len=spec.signal_len,
+            kmer_len=spec.kmer_len,
+            dwell_offset=spec.dwell_offset,
+            wide_features=spec.wide_features,
             requires_features=needs_features,
             signal_in_channels=bundle_signal_in_channels,
             strand_policy=spec.strand_policy,
@@ -831,10 +815,10 @@ def run_bundle_inference(
                         if needs_features and feat is not None:
                             feat = prepare_inference_features(
                                 feat,
-                                kmer_len=kmer_len,
-                                feature_start=_feature_start,
-                                dwell_offset=dwell_offset,
-                                wide_features=wide_features,
+                                kmer_len=spec.kmer_len,
+                                feature_start=spec.feature_start,
+                                dwell_offset=spec.dwell_offset,
+                                wide_features=spec.wide_features,
                                 dwell_templates=dwell_templates_arr,
                                 template_min_pos=dwell_template_min_pos,
                                 dwell_row=dwell_row,
@@ -1130,13 +1114,13 @@ def run_bundle_inference(
                         leech_read,
                         sorted(positions)[:positions_per_read],
                         chunk_config=bundle_chunk_config,
-                        signal_len=signal_len,
-                        seq_encoding=seq_encoding,
-                        signal_kmer_context=signal_kmer_context,
+                        signal_len=spec.signal_len,
+                        seq_encoding=spec.seq_encoding,
+                        signal_kmer_context=spec.signal_kmer_context,
                         requires_features=needs_features,
-                        kmer_len=kmer_len,
-                        dwell_offset=dwell_offset,
-                        wide_features=wide_features,
+                        kmer_len=spec.kmer_len,
+                        dwell_offset=spec.dwell_offset,
+                        wide_features=spec.wide_features,
                         signal_in_channels=bundle_signal_in_channels,
                         dwell_templates=dwell_templates_arr,
                         template_min_pos=dwell_template_min_pos,

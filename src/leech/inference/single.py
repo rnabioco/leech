@@ -21,8 +21,6 @@ from leech.inference.helpers import (
     GpuBatchRunner,
     InferenceConfigError,
     InferenceDwellTemplate,
-    InferenceSpec,
-    ModTagWriter,
     RefineTally,
     _run_batch,
     _run_batch_multiclass,
@@ -40,6 +38,7 @@ from leech.inference.helpers import (
     prepare_signal_channels,
     validate_inference_shapes,
 )
+from leech.inference.predict_context import check_predict_deployment, resolve_predict_context
 from leech.io.bam_reader import (
     BamFilterStats,
     count_bam_reads,
@@ -473,10 +472,7 @@ def run_inference(
 
     # The model's declared molecule and sample rate vs this POD5's run info
     # (issue #514 S14); a model recording neither is legacy, unverified.
-    from leech.deployment import check_deployment_against_data
-
-    if pod5_path is not None:
-        check_deployment_against_data(config, pod5_path)
+    check_predict_deployment(config, pod5_path)
 
     # Determine if this is a Remora model or a leech model
     is_remora = config.get("is_remora", False)
@@ -500,7 +496,7 @@ def run_inference(
         _model_path = Path(model_path)
         model_dir = _model_path if _model_path.is_dir() else _model_path.parent
 
-    spec = InferenceSpec.from_config(
+    spec, include_reverse, mod_tags = resolve_predict_context(
         config,
         model_type=getattr(model_wrapper, "model_type", ""),
         motif=motif,
@@ -518,31 +514,7 @@ def run_inference(
         ),
         base_dir=model_dir,
     )
-    # Standard MM/ML only when the model declares what its positive class means
-    # as a SAM modification (#514 S13, D10); MP/lm are written either way.
-    mod_tags = ModTagWriter.for_spec(spec)
-    if mod_tags is not None:
-        logger.info(
-            f"Writing MM/ML for {mod_tags.mod_base}+{mod_tags.mod_code} (declared by the model)"
-        )
-    # Strand policy is the model's (issue #514 S8b): a "both" model sees
-    # reverse-strand alignments, oriented into read order on every extraction
-    # path; a "forward" one (and every checkpoint predating S8) never does.
-    include_reverse = spec.strand_policy == "both"
-    logger.info(f"Strand policy (from the model): {spec.strand_policy}")
-    signal_len = spec.signal_len
-    kmer_len = spec.kmer_len
-    seq_encoding = spec.seq_encoding
-    signal_kmer_context = spec.signal_kmer_context
-    dwell_offset = spec.dwell_offset
-    signal_context = spec.signal_context
-    kmer_context = spec.kmer_context
-    requires_features = spec.requires_features
-    wide_features = spec.wide_features
-    _feature_start = spec.feature_start
-    _feature_end = spec.feature_end
-    num_out = spec.num_out
-    is_multiclass = spec.is_multiclass
+    # The model's resolved values replace the caller's (CLI-default) arguments.
     motif = spec.motif
     motif_offset = spec.motif_offset
     base_justify = spec.base_justify
@@ -585,20 +557,20 @@ def run_inference(
             f"scale_iters={spec.refine_scale_iters}, center_idx={spec.refine_kmer_center_idx}"
         )
 
-    logger.info(f"Signal length: {signal_len}, K-mer length: {kmer_len}")
-    if is_multiclass:
-        logger.info(f"Multi-class model: num_out={num_out}")
+    logger.info(f"Signal length: {spec.signal_len}, K-mer length: {spec.kmer_len}")
+    if spec.is_multiclass:
+        logger.info(f"Multi-class model: num_out={spec.num_out}")
     if spec.signal_context_bases is not None:
         logger.info(
             f"Base-defined signal window: {spec.signal_context_bases} "
-            f"(padded/centre-cropped to signal_len={signal_len})"
+            f"(padded/centre-cropped to signal_len={spec.signal_len})"
         )
     else:
-        logger.info(f"Signal context: {signal_context}")
-    logger.info(f"Sequence encoding: {seq_encoding}, base_justify: {base_justify}")
-    if _feature_start is not None or _feature_end is not None:
-        _fs = _feature_start if _feature_start is not None else -kmer_context
-        _fe = _feature_end if _feature_end is not None else kmer_context
+        logger.info(f"Signal context: {spec.signal_context}")
+    logger.info(f"Sequence encoding: {spec.seq_encoding}, base_justify: {base_justify}")
+    if spec.feature_start is not None or spec.feature_end is not None:
+        _fs = spec.feature_start if spec.feature_start is not None else -spec.kmer_context
+        _fe = spec.feature_end if spec.feature_end is not None else spec.kmer_context
         logger.info(f"Feature window: [{_fs}, {_fe}] relative to focus (width={_fe - _fs + 1})")
     logger.info(f"Motif: {motif} (offset={motif_offset})")
     logger.info(f"anchor: {anchor}")
@@ -623,7 +595,7 @@ def run_inference(
                     logger.info(f"Using pa_scaling normalization (sm={pa_mean}, sd={pa_stdev})")
                 break
 
-    if abstain_on_junction_indel and not is_multiclass:
+    if abstain_on_junction_indel and not spec.is_multiclass:
         raise RuntimeError(
             "--abstain-on-junction-indel is only supported for multiclass models: it "
             "gates the multiclass 'aa'/predicted_aa call, which a binary/pairwise model's "
@@ -637,7 +609,7 @@ def run_inference(
     tsv_writer = None
     bam_out = None
     if output_format == "tsv":
-        if not is_multiclass:
+        if not spec.is_multiclass:
             raise RuntimeError(
                 "TSV output is only supported for multiclass models. "
                 "Use .bam extension for binary models."
@@ -649,9 +621,9 @@ def run_inference(
             and config.get("cl_regression_head_state_dict") is not None
         )
         if int_to_label:
-            _tsv_class_names = [int_to_label[i] for i in range(num_out)]
+            _tsv_class_names = [int_to_label[i] for i in range(spec.num_out)]
         else:
-            _tsv_class_names = [str(i) for i in range(num_out)]
+            _tsv_class_names = [str(i) for i in range(spec.num_out)]
         tsv_writer = TsvPredictionWriter(
             output_path,
             _tsv_class_names,
@@ -699,7 +671,7 @@ def run_inference(
     # Skip feature computation when model doesn't need them (big speedup)
     # But always compute when signal_in_channels > 1 (needed for kmer residual)
     signal_in_channels = spec.signal_in_channels
-    compute_features = requires_features or signal_in_channels > 1
+    compute_features = spec.requires_features or signal_in_channels > 1
 
     # Load reference sequences for reference-anchored mode and/or reference-based motif search
     reference_sequences = None
@@ -728,12 +700,12 @@ def run_inference(
 
     # Prepare class_names_str for multiclass (shared across mega-batches)
     class_names_str = None
-    if is_multiclass:
+    if spec.is_multiclass:
         if int_to_label:
-            class_names = [int_to_label[i] for i in range(num_out)]
+            class_names = [int_to_label[i] for i in range(spec.num_out)]
             class_names_str = ",".join(class_names)
         else:
-            class_names_str = ",".join(str(i) for i in range(num_out))
+            class_names_str = ",".join(str(i) for i in range(spec.num_out))
 
     logger.info(f"Streaming inference with read_batch_size={read_batch_size}")
 
@@ -807,22 +779,22 @@ def run_inference(
             ),
             chunk=ChunkConfig(
                 base_justify=base_justify,
-                feature_start=_feature_start,
-                feature_end=_feature_end,
-                signal_context=signal_context,
-                kmer_context=kmer_context,
+                feature_start=spec.feature_start,
+                feature_end=spec.feature_end,
+                signal_context=spec.signal_context,
+                kmer_context=spec.kmer_context,
                 recover_softclip_signal=spec.recover_softclip_signal,
                 signal_context_bases=spec.signal_context_bases,
-                signal_len=signal_len,
+                signal_len=spec.signal_len,
                 mask_seq_side=spec.mask_seq_side,
             ),
-            seq_encoding=seq_encoding,
-            signal_kmer_context=signal_kmer_context,
-            signal_len=signal_len,
-            kmer_len=kmer_len,
-            dwell_offset=dwell_offset,
-            wide_features=wide_features,
-            requires_features=requires_features,
+            seq_encoding=spec.seq_encoding,
+            signal_kmer_context=spec.signal_kmer_context,
+            signal_len=spec.signal_len,
+            kmer_len=spec.kmer_len,
+            dwell_offset=spec.dwell_offset,
+            wide_features=spec.wide_features,
+            requires_features=spec.requires_features,
             signal_in_channels=signal_in_channels,
             strand_policy=spec.strand_policy,
             reference_fasta=lazy_reference_fasta,
@@ -835,7 +807,7 @@ def run_inference(
                 calibration=calibration,
                 cl_regression_head=_cl_head,
             )
-            if is_multiclass
+            if spec.is_multiclass
             else _run_batch
         )
 
@@ -847,7 +819,7 @@ def run_inference(
                 feats,
                 meta,
                 model_wrapper,
-                requires_features,
+                spec.requires_features,
                 device,
                 pending,
             )
@@ -918,7 +890,7 @@ def run_inference(
                             aln_batch,
                             pending,
                             bam_out,
-                            is_multiclass,
+                            spec.is_multiclass,
                             int_to_label,
                             class_names_str,
                             raw,
@@ -958,7 +930,7 @@ def run_inference(
                 calibration=calibration,
                 cl_regression_head=_cl_head,
             )
-            if is_multiclass
+            if spec.is_multiclass
             else _run_batch
         )
 
@@ -973,7 +945,9 @@ def run_inference(
             construction and keeps writing into it forever; a closure looks
             ``pending`` up again on every call, which is what a rebind needs.
             """
-            _batch_fn(sigs, seqs, feats, meta, model_wrapper, requires_features, device, pending)
+            _batch_fn(
+                sigs, seqs, feats, meta, model_wrapper, spec.requires_features, device, pending
+            )
 
         # Double-buffered, single-worker GPU submission (PR #253): the
         # accumulator has already detached each batch's buffers when it
@@ -997,13 +971,13 @@ def run_inference(
         )
         seq_chunk_config = ChunkConfig(
             base_justify=base_justify,
-            feature_start=_feature_start,
-            feature_end=_feature_end,
-            signal_context=signal_context,
-            kmer_context=kmer_context,
+            feature_start=spec.feature_start,
+            feature_end=spec.feature_end,
+            signal_context=spec.signal_context,
+            kmer_context=spec.kmer_context,
             recover_softclip_signal=spec.recover_softclip_signal,
             signal_context_bases=spec.signal_context_bases,
-            signal_len=signal_len,
+            signal_len=spec.signal_len,
             mask_seq_side=spec.mask_seq_side,
         )
 
@@ -1111,13 +1085,13 @@ def run_inference(
                     leech_read,
                     positions,
                     chunk_config=seq_chunk_config,
-                    signal_len=signal_len,
-                    seq_encoding=seq_encoding,
-                    signal_kmer_context=signal_kmer_context,
-                    requires_features=requires_features,
-                    kmer_len=kmer_len,
-                    dwell_offset=dwell_offset,
-                    wide_features=wide_features,
+                    signal_len=spec.signal_len,
+                    seq_encoding=spec.seq_encoding,
+                    signal_kmer_context=spec.signal_kmer_context,
+                    requires_features=spec.requires_features,
+                    kmer_len=spec.kmer_len,
+                    dwell_offset=spec.dwell_offset,
+                    wide_features=spec.wide_features,
                     signal_in_channels=signal_in_channels,
                     dwell_templates=dwell_templates_arr,
                     template_min_pos=dwell_template_min_pos,
@@ -1131,16 +1105,16 @@ def run_inference(
         # run_bundle_inference via helpers.py).
         assert motif is not None  # type narrowing for helpers below
         _rs_kwargs = build_rust_extraction_kwargs(
-            signal_context=signal_context,
-            kmer_context=kmer_context,
-            signal_len=signal_len,
+            signal_context=spec.signal_context,
+            kmer_context=spec.kmer_context,
+            signal_len=spec.signal_len,
             compute_features=compute_features,
             reverse_signal=reverse_signal,
-            feature_start=_feature_start,
-            feature_end=_feature_end,
+            feature_start=spec.feature_start,
+            feature_end=spec.feature_end,
             anchor=anchor,
-            seq_encoding=seq_encoding,
-            signal_kmer_context=signal_kmer_context,
+            seq_encoding=spec.seq_encoding,
+            signal_kmer_context=spec.signal_kmer_context,
             refine_signal_map=refine_signal_map,
             signal_refiner=signal_refiner,
             refine_half_bandwidth=spec.refine_half_bandwidth,
@@ -1231,10 +1205,10 @@ def run_inference(
                 # width and `dwell_offset` was inert on the Rust path.
                 feat = prepare_inference_features(
                     feat,
-                    kmer_len=kmer_len,
-                    feature_start=_feature_start,
-                    dwell_offset=dwell_offset,
-                    wide_features=wide_features,
+                    kmer_len=spec.kmer_len,
+                    feature_start=spec.feature_start,
+                    dwell_offset=spec.dwell_offset,
+                    wide_features=spec.wide_features,
                     dwell_templates=dwell_templates_arr,
                     template_min_pos=dwell_template_min_pos,
                     dwell_row=dwell_row,
@@ -1283,7 +1257,7 @@ def run_inference(
                     aln_batch_to_write,
                     write_pending,
                     bam_out,
-                    is_multiclass,
+                    spec.is_multiclass,
                     int_to_label,
                     class_names_str,
                     raw,
