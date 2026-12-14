@@ -99,10 +99,10 @@ def _deployment_record(prepare_metadata: dict) -> dict[str, Any]:
     return out
 
 
-def _seed_worker(worker_id: int) -> None:
+def _seed_worker(_worker_id: int) -> None:
     """Seed a DataLoader worker's RNGs for reproducible augmentation.
 
-    PyTorch already seeds each worker's torch RNG (base_seed + worker_id); this
+    PyTorch already seeds each worker's torch RNG (base_seed + worker id); this
     derives the numpy/random seeds from it so any non-torch randomness is
     reproducible too. Must stay module-level to remain picklable for spawned
     workers.

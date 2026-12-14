@@ -61,6 +61,9 @@ uv run ruff check --fix .
 
 # Type checking with ty
 uv run ty check src/leech/
+
+# Dead code (CI runs this; ruff/ty cannot detect unreachable code)
+uv run vulture src/ --min-confidence 100
 ```
 
 ### Running the CLI
