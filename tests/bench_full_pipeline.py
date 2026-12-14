@@ -127,7 +127,7 @@ def rust_full_pipeline(reads, pod5_path, reverse=True):
     trim_offsets = [r["trim_offset"] for r in reads]
     motif_positions = [[30] for _ in reads]
 
-    chunks = extract_inference_chunks(
+    chunks, _n_att, _n_fail = extract_inference_chunks(
         str(pod5_path),
         read_ids=read_ids,
         sequences=sequences,

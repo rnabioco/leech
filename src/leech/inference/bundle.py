@@ -25,6 +25,7 @@ from leech.inference.helpers import (
     BatchAccumulator,
     GpuBatchRunner,
     InferenceSpec,
+    RefineTally,
     _passes_thresholds,
     _write_multisite_tags,
     _write_prediction_tags,
@@ -34,6 +35,7 @@ from leech.inference.helpers import (
     chunks_for_read,
     collect_bam_metadata_for_rust,
     load_inference_dwell_template,
+    predict_refinement_requested,
     prepare_inference_features,
     validate_inference_shapes,
 )
@@ -568,6 +570,9 @@ def run_bundle_inference(
     n_predicted = 0
     bam_drops = BamFilterStats()
     reset_reference_tally()
+    # Refinement outcome over the reads scored (issue #514 S10), reported once
+    # at the end by whichever extraction path ran.
+    refine_tally = RefineTally(predict_refinement_requested(bundle_refine, bundle_refiner))
 
     bundle_signal_config = SignalConfig(
         reverse_signal=reverse_signal,
@@ -743,7 +748,7 @@ def run_bundle_inference(
                 )
 
                 if rs_read_ids:
-                    chunks = _rs_extract_inference_chunks(  # ty: ignore[not-callable]  # extension function is bound when HAS_RUST is true
+                    chunks, n_att, n_fail = _rs_extract_inference_chunks(  # ty: ignore[not-callable]  # extension function is bound when HAS_RUST is true
                         str(pod5_path),
                         read_ids=rs_read_ids,
                         sequences=rs_meta[1],
@@ -756,6 +761,7 @@ def run_bundle_inference(
                         reference_sequences=(rs_meta[8] if anchor == "reference" else None),
                         **_rs_kwargs,
                     )
+                    refine_tally.add(n_att, n_fail)
 
                     # Consume rust chunks into batch buffers: one per motif
                     # site (capped by `positions_per_read` above), keyed by
@@ -835,6 +841,7 @@ def run_bundle_inference(
             logger.info(f"Predicted {n_predicted} reads")
             bam_out.close()
             gpu_runner.shutdown()
+            refine_tally.report("rust")
 
             logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
             logger.info(f"Output written to: {output_path}")
@@ -902,7 +909,10 @@ def run_bundle_inference(
                     ]
                     worker_args = [(wb, inf_config, dwell_template) for wb in worker_batches]
 
-                    for worker_results in pool.imap_unordered(_inference_worker, worker_args):
+                    for worker_results, n_att, n_fail in pool.imap_unordered(
+                        _inference_worker, worker_args
+                    ):
+                        refine_tally.add(n_att, n_fail)
                         for (
                             read_id,
                             base_idx,
@@ -971,6 +981,7 @@ def run_bundle_inference(
             logger.info(f"Predicted {n_predicted} reads")
             bam_out.close()
             gpu_runner.shutdown()
+            refine_tally.report("python")
 
             logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
             logger.info(f"Output written to: {output_path}")
@@ -1052,6 +1063,7 @@ def run_bundle_inference(
 
                     if not positions:
                         continue
+                    refine_tally.add_read(leech_read, len(positions))
 
                     # Every motif site up to `positions_per_read` (issue #141);
                     # see chunks_for_read's own note on why read construction
@@ -1131,6 +1143,7 @@ def run_bundle_inference(
     if _tally:
         logger.info(f"Reference sources: {_tally}")
     raise_if_no_reference_resolved(_tally, anchor=anchor)
+    refine_tally.report("python")
 
     logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
     logger.info(f"Output written to: {output_path}")

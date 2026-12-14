@@ -408,3 +408,43 @@ pub(super) fn build_anchor<'a>(
         }
     }
 }
+
+/// Whether one read's base-to-signal map went through the refinement DP
+/// (issue #514 S10).
+///
+/// escapepod's `chunk::process_read` leaves the move-table map in place when
+/// refinement was requested but could not run (empty/mismatched levels, an
+/// out-of-range boundary, a DP band it could not build) and says so through
+/// `ProcessedRead::refined`. Ignoring that flag made the fallback silent; the
+/// Python backend's `SigMapRefiner.refine_with_status` reports the same thing,
+/// and both are counted against the same set of reads (those submitted, i.e.
+/// with at least one focus base). Shared by the prepare (`training.rs`) and
+/// predict (`inference.rs`) pipelines, which report the same tally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefineOutcome {
+    /// Refinement not configured (`cfg.process.refine` is `None`), or the read
+    /// never reached it.
+    NotAttempted,
+    Refined,
+    Failed,
+}
+
+impl RefineOutcome {
+    pub(super) fn of(cfg: &PipelineConfig<'_>, processed: &chunk::ProcessedRead) -> Self {
+        match (cfg.process.refine.is_some(), processed.refined) {
+            (false, _) => RefineOutcome::NotAttempted,
+            (true, true) => RefineOutcome::Refined,
+            (true, false) => RefineOutcome::Failed,
+        }
+    }
+
+    /// `(n_attempted, n_failed)` over a batch's per-read outcomes: attempted
+    /// is every read that reached refinement, refined or not.
+    pub(super) fn tally(outcomes: impl Iterator<Item = RefineOutcome>) -> (usize, usize) {
+        outcomes.fold((0, 0), |(att, fail), o| match o {
+            RefineOutcome::NotAttempted => (att, fail),
+            RefineOutcome::Refined => (att + 1, fail),
+            RefineOutcome::Failed => (att + 1, fail + 1),
+        })
+    }
+}

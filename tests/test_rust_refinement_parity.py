@@ -218,7 +218,7 @@ class TestMonolithicPipelineParity:
             # Positional: pod5, read_ids, sequences, mv_strides, mv_arrays,
             #   num_samples, trim_offsets, sig_ctx_left, sig_ctx_right,
             #   kmer_ctx, motif_positions, signal_len, compute_features
-            rs_chunks = _rs_extract_inference_chunks(
+            rs_chunks, _n_att, _n_fail = _rs_extract_inference_chunks(
                 str(TRNA_POD5),
                 [r["read_id"]],
                 [r["sequence"]],
@@ -279,7 +279,7 @@ class TestMonolithicPipelineParity:
             test_positions = [mid]
 
             # Rust monolithic with refinement
-            rs_chunks_refined = _rs_extract_inference_chunks(
+            rs_chunks_refined, _n_att, _n_fail = _rs_extract_inference_chunks(
                 str(TRNA_POD5),
                 [r["read_id"]],
                 [r["sequence"]],
@@ -303,7 +303,7 @@ class TestMonolithicPipelineParity:
             )
 
             # Rust monolithic WITHOUT refinement (control)
-            rs_chunks_plain = _rs_extract_inference_chunks(
+            rs_chunks_plain, _n_att, _n_fail = _rs_extract_inference_chunks(
                 str(TRNA_POD5),
                 [r["read_id"]],
                 [r["sequence"]],
@@ -365,7 +365,7 @@ class TestMonolithicRefinementPipeline:
         nss = [r["num_samples"] for r in reads]
         tss = [r["trim_offset"] for r in reads]
         motif_positions = [[len(r["sequence"]) // 2] for r in reads]
-        return _rs_extract_inference_chunks(
+        chunks, _n_att, _n_fail = _rs_extract_inference_chunks(
             str(TRNA_POD5),
             rids,
             seqs,
@@ -386,6 +386,7 @@ class TestMonolithicRefinementPipeline:
             refine_half_bandwidth=5,
             refine_scale_iters=2,
         )
+        return chunks
 
     def test_refinement_runs_preserves_structure_and_has_effect(self, kmer_table):
         kmer_to_level, kmer_len = kmer_table

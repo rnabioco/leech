@@ -23,6 +23,7 @@ from leech.inference.helpers import (
     InferenceDwellTemplate,
     InferenceSpec,
     ModTagWriter,
+    RefineTally,
     _run_batch,
     _run_batch_multiclass,
     _write_mega_batch_predictions,
@@ -34,6 +35,7 @@ from leech.inference.helpers import (
     junction_lookup_from_rs_meta,
     load_inference_dwell_template,
     load_model_auto,
+    predict_refinement_requested,
     prepare_inference_features,
     prepare_signal_channels,
     validate_inference_shapes,
@@ -137,7 +139,7 @@ def _maybe_compile_for_predict(
 
 def _inference_worker(
     args: tuple[list, InferenceConfig, InferenceDwellTemplate | None],
-) -> list[tuple[str, int, np.ndarray, np.ndarray, np.ndarray | None, int, bool]]:
+) -> tuple[list[tuple[str, int, np.ndarray, np.ndarray, np.ndarray | None, int, bool]], int, int]:
     """
     Worker for parallel chunk extraction during inference.
 
@@ -154,10 +156,13 @@ def _inference_worker(
     stored window was wider than ``kmer_len`` (issue #376).
 
     Returns:
-        List of (read_id, base_idx, signal, encoded_sequence, features_or_none,
+        ``(results, n_refine_attempted, n_refine_failed)``. ``results`` is a
+        list of (read_id, base_idx, signal, encoded_sequence, features_or_none,
         junction_indel, junction_mapped) tuples -- the last two are the
         CIGAR-measured junction disruption at this focus base's motif span
-        (issue #282), 0/False when no motif measurement applies.
+        (issue #282), 0/False when no motif measurement applies. The two counts
+        are the refinement tally over this sub-batch's reads with a focus
+        position (issue #514 S10), the same figure the Rust backend returns.
     """
     from leech.io.pod5_reader import read_pod5_signals_batch_cached
     from leech.preparation.reader import build_leech_read
@@ -171,6 +176,11 @@ def _inference_worker(
 
     results: list[tuple[str, int, np.ndarray, np.ndarray, np.ndarray | None, int, bool]] = []
     _shape_validated = False
+    refine_requested = predict_refinement_requested(
+        config.signal.refine_signal_map, config.signal.signal_refiner
+    )
+    n_refine_attempted = 0
+    n_refine_failed = 0
     # signal_kmer encoding is batched once for the whole worker call rather
     # than once per chunk (issue #260): each pending entry is
     # (index into `results`, seq_ints, seq_to_sig_map), filled in after every
@@ -256,6 +266,10 @@ def _inference_worker(
                 kmer_context = config.chunk.kmer_context
                 positions = list(range(kmer_context, leech_read.num_bases - kmer_context))
                 junction_by_base = {}
+
+            if refine_requested and positions:
+                n_refine_attempted += 1
+                n_refine_failed += int(bool(leech_read.metadata.get("refine_failed")))
 
             for base_idx in positions:
                 chunk = leech_read.get_chunk(base_idx, config=config.chunk)
@@ -352,7 +366,7 @@ def _inference_worker(
             rid, bidx, sig, _, feat, ji, jm = results[result_idx]
             results[result_idx] = (rid, bidx, sig, batch_enc[i], feat, ji, jm)
 
-    return results
+    return results, n_refine_attempted, n_refine_failed
 
 
 @python_backend_if_requested
@@ -761,6 +775,11 @@ def run_inference(
             )
             num_workers = 0
 
+    # Refinement outcome over the reads scored (issue #514 S10), reported once
+    # at the end of the run by whichever extraction path ran.
+    refine_tally = RefineTally(predict_refinement_requested(refine_signal_map, signal_refiner))
+    refine_backend = "python"
+
     if num_workers > 0:
         # ---- Parallel path (mega-batched) ----
         from leech.io.bam_reader import ReadInfo
@@ -875,7 +894,10 @@ def run_inference(
 
                     pending: dict[str, list] = {}
                     accumulator = BatchAccumulator(batch_size, _run_worker_batch)
-                    for worker_results in pool.imap_unordered(_inference_worker, worker_args):
+                    for worker_results, n_att, n_fail in pool.imap_unordered(
+                        _inference_worker, worker_args
+                    ):
+                        refine_tally.add(n_att, n_fail)
                         for read_id, base_idx, sig, enc_seq, feat, ji, jm in worker_results:
                             # The template, if any, is already applied inside
                             # the worker -- before it narrowed the feature
@@ -1006,6 +1028,7 @@ def run_inference(
             mask_seq_side=seq_chunk_config.mask_seq_side,
         )
         if _use_rust_extraction:
+            refine_backend = "rust"
             logger.info("Using Rust monolithic extraction (escapepod-rs + leech_core)")
         else:
             logger.info(
@@ -1069,6 +1092,7 @@ def run_inference(
                 leech_read.read_id, leech_read.sequence, aln, motif
             )
             positions = [m.position + motif_offset for m in matches]
+            refine_tally.add_read(leech_read, len(positions))
             # Junction disruption at each position's motif span (issue #282),
             # looked up by base_idx after chunks_for_read (which may drop
             # some positions) rather than threaded through it.
@@ -1169,7 +1193,7 @@ def run_inference(
                         f"{(n + _SUB_BATCH_SIZE - 1) // _SUB_BATCH_SIZE}: "
                         f"reads {start}-{end} of {n}"
                     )
-                sub_chunks = _rs_extract_chunks_from_preloaded(
+                sub_chunks, n_att, n_fail = _rs_extract_chunks_from_preloaded(
                     preloaded,
                     read_ids=rs_rids[start:end],
                     sequences=rs_seqs[start:end],
@@ -1182,6 +1206,7 @@ def run_inference(
                     reference_sequences=rs_refs[start:end] if anchor == "reference" else None,
                     **_rs_kwargs,
                 )
+                refine_tally.add(n_att, n_fail)
                 yield from sub_chunks
 
         def _consume_rust_chunks(chunks, junction_lookup: dict[tuple[str, int], tuple[int, bool]]):
@@ -1458,7 +1483,7 @@ def run_inference(
 
                             if rs_read_ids:
                                 assert _rs_extract_inference_chunks is not None
-                                chunks = _rs_extract_inference_chunks(
+                                chunks, n_att, n_fail = _rs_extract_inference_chunks(
                                     str(pod5_path),
                                     read_ids=rs_read_ids,
                                     sequences=rs_meta[1],
@@ -1473,6 +1498,7 @@ def run_inference(
                                     ),
                                     **_rs_kwargs,
                                 )
+                                refine_tally.add(n_att, n_fail)
                                 _consume_rust_chunks(chunks, junction_lookup_from_rs_meta(rs_meta))
                             _t_extract = _time.perf_counter()
                             logger.debug(
@@ -1554,6 +1580,7 @@ def run_inference(
     if _tally:
         logger.info(f"Reference sources: {_tally}")
     raise_if_no_reference_resolved(_tally, anchor=anchor)
+    refine_tally.report(refine_backend)
     logger.info(f"Total predictions: {total_predictions}")
     if total_reads > 0 and total_predictions == 0:
         # One loud line, not only the per-read ones (issue #456). Zero is

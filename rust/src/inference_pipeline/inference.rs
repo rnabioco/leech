@@ -23,7 +23,7 @@ use crate::pod5_io::PreloadedSignals;
 #[cfg(feature = "test-utils")]
 use super::signal_mapping::compute_ref_to_signal;
 use super::types::{
-    ChunkResult, PipelineConfig, build_anchor, build_config, read_rows_with_rel,
+    ChunkResult, PipelineConfig, RefineOutcome, build_anchor, build_config, read_rows_with_rel,
     resolve_signal_context_bases,
 };
 
@@ -36,6 +36,13 @@ type InferenceChunkPy = (
     i64,
 );
 
+/// What both predict entry points return: the chunks, then
+/// `(n_refine_attempted, n_refine_failed)` over the submitted reads -- the
+/// same [`RefineOutcome`] tally the prepare pipeline reports (issue #514 S10),
+/// so predict can warn on, and refuse, a run whose reads were mostly scored on
+/// the unrefined move-table map.
+type InferenceBatchPy = (Vec<InferenceChunkPy>, usize, usize);
+
 /// Test helper return: (norm_signal, sig_map, dwells, features_2d).
 #[cfg(feature = "test-utils")]
 type TestProcessReadResult = (
@@ -46,7 +53,8 @@ type TestProcessReadResult = (
 );
 
 /// Process one read for inference: `process_read` -> `read_rows` -> one
-/// `cut_chunk` per requested focus position.
+/// `cut_chunk` per requested focus position. The [`RefineOutcome`] says
+/// whether the read's map went through the refinement DP.
 #[allow(clippy::too_many_arguments)]
 fn process_one_read(
     raw_i16: &[i16],
@@ -61,7 +69,7 @@ fn process_one_read(
     cigar_ops: Option<&[(u32, u32)]>,
     ref_seq: Option<&str>,
     signal_context_bases: Option<(i64, i64)>,
-) -> Vec<ChunkResult> {
+) -> (Vec<ChunkResult>, RefineOutcome) {
     let inputs = chunk::ReadInputs {
         raw: raw_i16,
         moves: mv,
@@ -74,14 +82,15 @@ fn process_one_read(
 
     let processed = match chunk::process_read(inputs, anchor, &cfg.process) {
         Some(p) => p,
-        None => return vec![],
+        None => return (vec![], RefineOutcome::NotAttempted),
     };
+    let outcome = RefineOutcome::of(cfg, &processed);
     let rows = read_rows_with_rel(&processed, cfg);
     let n_bases = processed.n_bases();
     let num_features = cfg.spec.feature_channels.len();
     let dwell_width = cfg.spec.feature_width();
 
-    positions
+    let chunks = positions
         .iter()
         .filter_map(|&base_idx| {
             if base_idx < 0 || base_idx as usize >= n_bases {
@@ -136,7 +145,8 @@ fn process_one_read(
                 base_idx,
             })
         })
-        .collect()
+        .collect();
+    (chunks, outcome)
 }
 
 /// Run per-read processing in parallel (rayon, GIL released) then convert
@@ -157,20 +167,20 @@ fn _process_and_convert<'py>(
     cigar_tuples: &Option<Vec<Vec<(u32, u32)>>>,
     reference_sequences: &Option<Vec<Option<String>>>,
     signal_context_bases: Option<(i64, i64)>,
-) -> PyResult<Vec<InferenceChunkPy>> {
+) -> PyResult<InferenceBatchPy> {
     let n_reads = read_ids.len();
 
     // --- Phase 2: Per-read processing (parallel via rayon, GIL released) ---
-    let all_chunks: Vec<Vec<ChunkResult>>;
+    let all_chunks: Vec<(Vec<ChunkResult>, RefineOutcome)>;
     {
-        let pool_result: Vec<Vec<ChunkResult>> = py.detach(|| {
+        let pool_result: Vec<(Vec<ChunkResult>, RefineOutcome)> = py.detach(|| {
             (0..n_reads)
                 .into_par_iter()
                 .map(|i| {
                     let rid = &read_ids[i];
                     let raw_i16 = match signal_map.get(rid.as_str()) {
                         Some(s) => s,
-                        None => return vec![],
+                        None => return (vec![], RefineOutcome::NotAttempted),
                     };
                     let cigar = cigar_tuples
                         .as_ref()
@@ -201,9 +211,12 @@ fn _process_and_convert<'py>(
         all_chunks = pool_result;
     }
 
+    let (n_refine_attempted, n_refine_failed) =
+        RefineOutcome::tally(all_chunks.iter().map(|(_, o)| *o));
+
     // --- Phase 3: Convert to numpy (needs GIL) ---
     let mut results = Vec::new();
-    for chunks in all_chunks {
+    for (chunks, _) in all_chunks {
         for c in chunks {
             let sig_py = c.signal.into_pyarray(py).unbind();
             let seq_arr =
@@ -226,7 +239,7 @@ fn _process_and_convert<'py>(
         }
     }
 
-    Ok(results)
+    Ok((results, n_refine_attempted, n_refine_failed))
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +252,11 @@ fn _process_and_convert<'py>(
 /// signal refinement -> features -> chunk extraction -> sequence encoding.
 ///
 /// Per-read processing is parallelized with rayon (GIL released).
+///
+/// Returns `(chunks, n_refine_attempted, n_refine_failed)`: the chunk tuples,
+/// then the refinement tally over the submitted reads (issue #514 S10) -- a
+/// read refinement was requested for whose map did not go through the DP is
+/// still chunked, on the move-table map, and counted as failed.
 #[pyfunction]
 #[pyo3(signature = (
     pod5_path,
@@ -309,7 +327,7 @@ pub fn extract_inference_chunks<'py>(
     signal_context_bases_left: Option<i64>,
     signal_context_bases_right: Option<i64>,
     feature_channels: Option<Vec<String>>,
-) -> PyResult<Vec<InferenceChunkPy>> {
+) -> PyResult<InferenceBatchPy> {
     let signal_context_bases = match (signal_context_bases_left, signal_context_bases_right) {
         (Some(l), Some(r)) => Some((l, r)),
         _ => None,
@@ -399,6 +417,7 @@ pub fn extract_inference_chunks<'py>(
 /// Identical to [`extract_inference_chunks`] but skips Phase 1 (POD5 I/O).
 /// The `preloaded` handle is produced by [`preload_pod5_signals`] which can
 /// run in a background thread to overlap I/O with processing + GPU inference.
+/// Returns the same `(chunks, n_refine_attempted, n_refine_failed)` triple.
 #[pyfunction]
 #[pyo3(signature = (
     preloaded,
@@ -469,7 +488,7 @@ pub fn extract_chunks_from_preloaded<'py>(
     signal_context_bases_left: Option<i64>,
     signal_context_bases_right: Option<i64>,
     feature_channels: Option<Vec<String>>,
-) -> PyResult<Vec<InferenceChunkPy>> {
+) -> PyResult<InferenceBatchPy> {
     let signal_context_bases = match (signal_context_bases_left, signal_context_bases_right) {
         (Some(l), Some(r)) => Some((l, r)),
         _ => None,
@@ -926,6 +945,21 @@ mod tests {
              (indices 4-5, placed-window columns 0-1) actually landed, not \
              shifted by the crop amount"
         );
+    }
+
+    #[test]
+    fn refine_tally_counts_failures_inside_attempts() {
+        // A failed read is an attempted read too: the fraction predict and
+        // prepare compare against MAX_FAILED_READ_FRACTION is failed/attempted.
+        let outcomes = [
+            RefineOutcome::NotAttempted,
+            RefineOutcome::Refined,
+            RefineOutcome::Failed,
+            RefineOutcome::Refined,
+            RefineOutcome::Failed,
+        ];
+        assert_eq!(RefineOutcome::tally(outcomes.into_iter()), (4, 2));
+        assert_eq!(RefineOutcome::tally(std::iter::empty()), (0, 0));
     }
 
     #[test]
