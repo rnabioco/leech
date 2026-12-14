@@ -135,6 +135,22 @@ def _validate_arch_match(
                 f"Bundle member {pair} disagrees with the reference member on the "
                 f"deployment contract ({'; '.join(diffs)}); a bundle declares one."
             )
+        # The SAM modification declaration (#514 S13): bundle predict writes
+        # one MM/ML declaration, from the bundle config, so every member must
+        # make the same one -- or none. Checked by name here; the generic
+        # architecture comparison below would also differ, but say less.
+        decl = (pair_full_config.get("mod_code"), pair_full_config.get("mod_canonical_base"))
+        ref_decl = (ref_full_config.get("mod_code"), ref_full_config.get("mod_canonical_base"))
+        if decl != ref_decl:
+
+            def _show(d: tuple) -> str:
+                return f"{d[1]}+{d[0]}" if any(d) else "none"
+
+            raise ValueError(
+                f"Bundle member {pair} declares modification {_show(decl)}, the reference "
+                f"member {_show(ref_decl)}; a bundle writes one MM/ML declaration. "
+                f"Retrain with matching --mod-code/--mod-base, or bundle them separately."
+            )
     if _arch_config_for_comparison(pair_arch_config) != _arch_config_for_comparison(
         ref_arch_config
     ):

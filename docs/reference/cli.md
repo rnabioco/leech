@@ -852,7 +852,11 @@ declares a modification (`model train --mod-code/--mod-base`), standard
 `?`-mode skip counts and `ML = floor(p * 256)`. Existing `MM` entries for
 other modifications are kept. Sites that cannot be represented (a deleted
 reference base, a read base that is not the canonical base, a hard-clipped
-record) are left out and counted in the log. Bundles write `MP`/`lm` only.
+record) are left out and counted in the log. `--bundle --all` writes the same
+`MM`/`ML`/`MN` next to its `aa`/`ac`/`pp` vote when the members declare one
+modification and are one binary task (a single-model bundle, or replicates of
+one class pair, averaged per site); a declared bundle of different class pairs
+is refused, so score one member with `--pair`.
 
 **Backend:**
 

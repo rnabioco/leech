@@ -20,11 +20,13 @@ from leech.inference.aggregation import (
     aggregate_pairwise,
     aggregate_pairwise_tournament,
     aggregate_pairwise_weighted,
+    resolve_pair_labels,
 )
 from leech.inference.helpers import (
     BatchAccumulator,
     GpuBatchRunner,
     InferenceSpec,
+    ModTagWriter,
     RefineTally,
     _passes_thresholds,
     _write_multisite_tags,
@@ -75,6 +77,8 @@ def _write_bundle_mega_batch(
     min_confidence: int,
     min_margin: int,
     positions_per_read: int | None = None,
+    *,
+    mod_tags: ModTagWriter | None = None,
 ) -> int:
     """Aggregate per-site probabilities and write one mega-batch of alignments.
 
@@ -88,6 +92,11 @@ def _write_bundle_mega_batch(
     Every alignment is written, tagged or not; the return value is how many
     carried a prediction. All three extraction paths below shared a verbatim
     copy of this loop.
+
+    ``mod_tags`` (a bundle whose members declare one modification, see
+    :func:`bundle_mod_tags`) adds standard ``MM``/``ML``/``MN`` for the same
+    sites, each scored as the mean of the members' positive-class
+    probabilities -- the one member's own probability in a single-model bundle.
     """
     n_written = 0
     for aln in aln_batch:
@@ -125,9 +134,44 @@ def _write_bundle_mega_batch(
                 )
         if len(sites) > 1:
             _write_multisite_tags(aln, sites, labels, confs, raw)
+        if mod_tags is not None:
+            mod_tags.write(aln, [(int(b), float(np.mean(site_probs[b]))) for b in sites])
         bam_out.write(aln)
         n_written += 1
     return n_written
+
+
+def bundle_mod_tags(
+    spec: InferenceSpec, pairs: list[str], pair_labels: dict | None
+) -> ModTagWriter | None:
+    """An ``MM``/``ML`` writer for a bundle whose members declare a modification.
+
+    ``None`` when nothing is declared: the bundle writes ``aa``/``ac``/``pp``
+    only, as before. ``leech model bundle`` refuses members that disagree on
+    the declaration, so the bundle config's one is every member's.
+
+    A declaration says what a binary model's *positive class* is, so it can
+    become one probability per site only when every member is the same binary
+    task -- one ``(negative, positive)`` class pair, e.g. a single-model bundle
+    or replicate members, whose positive-class probabilities are averaged. A
+    bundle of different class pairs (a pairwise or one-vs-all vote over 3+
+    classes) has no single modification probability to write, and is refused
+    rather than written with a number that is not one; ``--pair`` scores one
+    member, with its declaration, through the single-model path.
+    """
+    mod_tags = ModTagWriter.for_spec(spec)
+    if mod_tags is None:
+        return None
+    label_pairs = sorted({resolve_pair_labels(p, pair_labels) for p in pairs})
+    if len(label_pairs) != 1:
+        raise ValueError(
+            f"This bundle declares the modification {mod_tags.mod_base}+{mod_tags.mod_code}, "
+            f"but its {len(pairs)} members are {len(label_pairs)} different binary tasks "
+            f"({', '.join(f'{n} vs {p}' for n, p in label_pairs)}): their vote is a class, "
+            f"not one modification probability per site, so MM/ML cannot be written. "
+            f"Score one member with --pair, or bundle members of one task."
+        )
+    return mod_tags
 
 
 class BundleScorer:
@@ -316,6 +360,14 @@ def run_bundle_inference(
     # path; a "forward" one (and every checkpoint predating S8) never does.
     include_reverse = spec.strand_policy == "both"
     logger.info(f"Strand policy (from the model): {spec.strand_policy}")
+    # Standard MM/ML when the members declare one modification and are one
+    # binary task (#514 S13/D10); aa/ac/pp are written either way.
+    mod_tags = bundle_mod_tags(spec, pairs, metadata.get("pair_labels"))
+    if mod_tags is not None:
+        logger.info(
+            f"Writing MM/ML for {mod_tags.mod_base}+{mod_tags.mod_code} "
+            f"(declared by the bundle's {len(pairs)} member(s))"
+        )
     signal_len = spec.signal_len
     kmer_len = spec.kmer_len
     dwell_offset = spec.dwell_offset
@@ -817,6 +869,7 @@ def run_bundle_inference(
                     min_confidence,
                     min_margin,
                     positions_per_read,
+                    mod_tags=mod_tags,
                 )
                 n_predicted += batch_preds
 
@@ -841,6 +894,8 @@ def run_bundle_inference(
             logger.info(f"Predicted {n_predicted} reads")
             bam_out.close()
             gpu_runner.shutdown()
+            if mod_tags is not None:
+                mod_tags.log_summary()
             refine_tally.report("rust")
 
             logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
@@ -957,6 +1012,7 @@ def run_bundle_inference(
                         min_confidence,
                         min_margin,
                         positions_per_read,
+                        mod_tags=mod_tags,
                     )
                     n_predicted += batch_preds
 
@@ -981,6 +1037,8 @@ def run_bundle_inference(
             logger.info(f"Predicted {n_predicted} reads")
             bam_out.close()
             gpu_runner.shutdown()
+            if mod_tags is not None:
+                mod_tags.log_summary()
             refine_tally.report("python")
 
             logger.info(f"Bundle inference complete: {n_reads} reads, {len(pairs)} models")
@@ -1114,6 +1172,7 @@ def run_bundle_inference(
                     min_confidence,
                     min_margin,
                     positions_per_read,
+                    mod_tags=mod_tags,
                 )
                 n_predicted += batch_preds
 
@@ -1136,6 +1195,8 @@ def run_bundle_inference(
     logger.info(f"Predicted {n_predicted} reads")
     bam_out.close()
     gpu_runner.shutdown()
+    if mod_tags is not None:
+        mod_tags.log_summary()
     if bam_drops.total_dropped:
         logger.info(f"{bam_drops.summary()}.")
     raise_if_strand_excluded_everything(bam_drops, n_reads)

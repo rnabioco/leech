@@ -155,6 +155,15 @@ The log reports each count at the end of the run. The output reads with
 anything that understands `MM`/`ML`, for example
 `modkit pileup sample.mods.bam out.bed`.
 
+A bundle (`leech predict --bundle --all`) writes the same tags, next to its
+`aa`/`ac`/`pp` vote, when its members declare one modification and are one
+binary task: a single-model bundle, or replicate members of the same class
+pair, whose positive-class probabilities are averaged per site.
+`leech model bundle` refuses members that declare different modifications, or
+some a modification and some none. A bundle of different class pairs that
+declares a modification is refused at predict, because its vote is a class,
+not a modification probability.
+
 ## 5. Ship
 
 `leech model export --format onnx` and `leech model bundle` both record what a
@@ -191,8 +200,10 @@ The Snakemake workflow forwards `chemistry` to every prepare rule. See
 
 ## Not yet supported
 
-- **Standard tags from bundles.** Bundled predictions write `MP`/`lm` only;
-  `MM`/`ML` come from single-model predict.
+- **Standard tags from a multi-class bundle.** A bundle whose members are
+  different class pairs (a vote over three or more classes) has no single
+  modification probability per site, so a declared mod code is refused there;
+  score one member with `--pair`.
 - **pA scaling in Rust.** DNA uses median-MAD normalisation; pA scaling is
   Python-only.
 - **Validation on real data.** Registration and backend parity were measured
