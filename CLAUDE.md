@@ -1033,6 +1033,40 @@ float32 eps of 1.19e-07; the production classifier arms measured 4.77e-07 and
 default affinity call fails inside any cgroup-restricted allocation and floods
 stderr.
 
+### DNA: the chemistry contract belongs to the model (issue #514)
+
+**Chemistry is declared, verified, and then read from the model.** `data
+prepare --chemistry rna004|dna-r10` is checked against the POD5 run info and the
+BAM header's basecaller model; a contradiction raises, unset means direct RNA,
+and data that says it is DNA raises. `rna004` reverses the signal (POD5 stores
+RNA 3'->5'); `dna-r10` does not, refines against the bundled R10.4.1 table at its
+dominant base (6), and orients minus-strand reads under `--strand both` (its
+default). All of it is recorded in the model, and `leech predict` takes
+orientation, table and strand policy from there, never from a flag: an explicit
+flag can only contradict the model and be refused. `--no-reverse-signal` is
+legacy.
+
+**Standard `MM`/`ML`/`MN` only when a binary model declares a mod code**
+(`model train --mod-code CODE --mod-base BASE`, recorded as `mod_code` /
+`mod_canonical_base`). Without one predict writes leech's own `MP`/`lm`, never a
+lone `ML`. Positions are in original read orientation; a site that cannot be
+represented (deleted base, mismatch, hard clip) is skipped and counted, never
+guessed. `modbase.py` is the one writer.
+
+**The contract's `preprocessing` block is escapepod's, key for key.**
+`leech.deployment.deployment_preprocessing` writes exactly `strand_policy`,
+`molecule`, `sample_rate` and `refine_revision`, the optional keys escapepod
+(>= 0.37.0) accepts in `waveform_model.preprocessing`. That block is
+`deny_unknown_fields`, so adding a key here before escapepod accepts and
+releases it breaks every bundle built from the contract; anything else
+(chemistry name, table hash) goes in `provenance`. Values come from the
+checkpoint's recorded config, never a CLI default, and one the config cannot
+support is omitted and logged, never guessed. `leech model bundle` stores the
+same block and members must agree on it; predict refuses a stored block that
+disagrees with the bundle's own config, or a POD5 whose run info contradicts
+the declared rate or molecule. A model recording neither chemistry nor molecule
+is legacy direct RNA, and a contradiction there only warns.
+
 ### The label-divergence guard (issue #402)
 
 Where two classes differ by library chemistry (adapters that share a common arm,
@@ -1257,7 +1291,7 @@ tests/               # pytest tests
 - **Base justification**: Controls signal chunk centering relative to the focus base (`start`, `center`, `end`)
 - **Signal normalization**: Median-MAD (default) is robust to outliers; z-score, quantile, and pa_scaling (physics-aware) methods available
 - **Signal map refinement**: Optional kmer-level-table-based refinement of base boundaries (`--refine-signal-map`, `--kmer-table`)
-- **Signal orientation**: RNA signals are reversed by default (POD5 stores 3'→5', basecaller expects 5'→3'); use `--no-reverse-signal` for DNA
+- **Signal orientation**: declared with `--chemistry`: `rna004` reverses the signal (POD5 stores RNA 3'→5'); `dna-r10` does not, refines against the bundled R10.4.1 table at its dominant base, and orients minus-strand reads under `--strand both`. Recorded in the model, which is where `leech predict` reads it; `--no-reverse-signal` is legacy. See "DNA: the chemistry contract belongs to the model"
 - **Base-defined signal window**: `--signal-context-bases L R` cuts the window at base-to-signal map offsets rather than a fixed sample count, so reads at different translocation speeds cover the same bases of context; padded/centre-cropped to `--signal-len`. Mutually exclusive with `--signal-context`; both the prepare and predict Rust pipelines implement it (issue #278, #341), resolving the per-chunk window through the same shared `resolve_signal_context_bases` (`rust/src/inference_pipeline/types.rs`)
 - **Sequence masking**: `--mask-seq-side left|right` blanks sequence-branch characters strictly on that side of the focus base (never the focus base itself), so a feature+signal model can't read tRNA-body identity through bases upstream of a 3'-end motif. Python-only extraction; carried into model config and reapplied automatically at predict time
 - **Sequence encoding**: `base_onehot` (default 4-channel) or `signal_kmer` (36-dimensional signal-level kmers)
@@ -1316,7 +1350,7 @@ The workflow is designed to integrate with the leech CLI commands and supports b
    - **Basecalled search**: Searches in basecalled sequence (backward compatible). Use `--motif-reference bam` to enable.
 4. **Anchor modes**: `reference` (default) anchors chunks to reference coordinates via CIGAR (matches Remora `--reference-anchored` behavior); `basecall` anchors to basecalled coordinates
 5. **Reference sequences**: For reference-based motif search, BAM must contain @SQ sequences in header OR provide `--reference-fasta` path
-6. **Signal orientation**: RNA signals are auto-reversed (3'→5' to 5'→3'). Use `--no-reverse-signal` for DNA data
+6. **Chemistry**: declare `--chemistry rna004|dna-r10` at `data prepare`. It is verified against the POD5 run info and BAM header. Unset means direct RNA, and data that says it is DNA raises. Predict takes orientation from the model, never from a flag
 7. **Edge handling**: Chunks require sufficient context (default: 225 samples left/right for signal -- `DEFAULT_SIGNAL_CONTEXT` in `constants.py`, not 200 -- 5 bases for k-mer)
 8. **Feature alignment**: All three model inputs (signal, sequence, features) must be temporally aligned after convolution layers
 
@@ -1431,6 +1465,14 @@ The codebase is feature-complete (v0.18.0):
   per-rank RNG state, the run seed -- and a recipe/corpus fingerprint
   `--resume` refuses to cross, so a SLURM walltime kill recovers on retry
   instead of restarting from a fresh seed
+- ✓ First-class R10.4.1 DNA training (issue #514): `--chemistry dna-r10`
+  verified against the data, both strands oriented, refinement against the
+  bundled DNA table at its dominant base, genome-scale focus selection
+  (IUPAC motifs, `--focus-positions`, `--max-chunks-per-read`), the contract
+  carried through merge/train/predict, standard `MM`/`ML`/`MN` for a declared
+  mod code, and the escapepod `preprocessing` block in every export and
+  bundle. Validated on fixtures only: real 5 kHz R10.4.1 training and
+  accuracy (#514 V1-V8) are still open
 
 All core functionality is implemented and ready for use.
 
