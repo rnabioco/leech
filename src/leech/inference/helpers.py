@@ -1469,6 +1469,105 @@ class ModTagWriter:
         logger.info(self.counts.summary())
 
 
+def predict_refinement_requested(refine_signal_map: bool, signal_refiner) -> bool:
+    """Whether predict asked for the map to go through the refinement DP.
+
+    The condition both backends act on, the same as prepare's
+    ``_refinement_requested``: the flag, a level table (the refiner), and
+    ``scale_iters >= 0`` -- ``-1`` (the Remora default) supplies the table for
+    residual channels only.
+    """
+    return bool(
+        refine_signal_map
+        and signal_refiner is not None
+        and getattr(signal_refiner, "scale_iters", -1) >= 0
+    )
+
+
+class RefineTally:
+    """Signal-map refinement outcome over predict's reads (issue #514 S10).
+
+    The predict twin of prepare's ``refine_attempted``/``refine_failed``
+    attrition counters. Counted over the reads with at least one focus
+    position that reached refinement -- the set the Rust backend submits and
+    tallies through ``ProcessedRead::refined``, and the set the Python backend
+    tallies through ``LeechRead.metadata["refine_failed"]`` (from
+    ``SigMapRefiner.refine_with_status``) -- so both backends report the same
+    figure. A read whose refinement failed is still scored, on the move-table
+    map: that is the silent frame change this makes visible.
+
+    Thread-safe: the Python sequential path adds from extraction threads.
+    """
+
+    def __init__(self, requested: bool) -> None:
+        self.requested = requested
+        self.attempted = 0
+        self.failed = 0
+        self._lock = threading.Lock()
+
+    def add(self, attempted: int, failed: int) -> None:
+        """Add one batch's ``(attempted, failed)`` counts (a Rust return, a worker's)."""
+        if not self.requested:
+            return
+        with self._lock:
+            self.attempted += int(attempted)
+            self.failed += int(failed)
+
+    def add_read(self, leech_read, n_positions: int) -> None:
+        """Count one Python-built read, if it had a focus position to score."""
+        if self.requested and n_positions > 0:
+            self.add(1, int(bool(leech_read.metadata.get("refine_failed"))))
+
+    def summary(self) -> dict:
+        """The same keys prepare writes as ``refinement`` in ``prepare_config.json``."""
+        return {
+            "requested": self.requested,
+            "reads_with_focus": self.attempted,
+            "reads_refine_failed": self.failed,
+            "refine_failed_fraction": (self.failed / self.attempted) if self.attempted else 0.0,
+        }
+
+    def report(self, backend: str) -> None:
+        """Log the tally; warn on any failure; raise above ``MAX_FAILED_READ_FRACTION``.
+
+        The same policy as prepare's ``_check_refinement``: a few failures are
+        ordinary (a DP band that cannot be built on a short or degenerate
+        read); most of a run failing means the table, centre index or
+        chemistry is wrong for this data, and every such read was scored in a
+        base-to-signal frame the model was not trained on.
+        """
+        if not self.requested:
+            return
+        from leech.preparation.parallel import MAX_FAILED_READ_FRACTION
+
+        s = self.summary()
+        total, n_failed, fraction = (
+            s["reads_with_focus"],
+            s["reads_refine_failed"],
+            s["refine_failed_fraction"],
+        )
+        logger.info(
+            f"Refinement [{backend}]: failed for {n_failed}/{total} reads with a focus position"
+        )
+        if n_failed == 0:
+            return
+        if fraction > MAX_FAILED_READ_FRACTION:
+            raise RuntimeError(
+                f"predict failed [{backend}]: signal-map refinement failed for "
+                f"{n_failed}/{total} reads with a focus position ({100.0 * fraction:.1f}%), "
+                f"above the {100.0 * MAX_FAILED_READ_FRACTION:.0f}% threshold "
+                f"(leech.preparation.parallel.MAX_FAILED_READ_FRACTION). Those reads were "
+                f"scored on the unrefined move-table map, not the frame the model was "
+                f"trained on; the output is not trustworthy. Check that the model's level "
+                f"table and centre index match this data's chemistry."
+            )
+        logger.warning(
+            f"Signal-map refinement failed for {n_failed}/{total} reads with a focus "
+            f"position ({100.0 * fraction:.2f}%) [{backend}]; those reads were scored on "
+            f"the unrefined move-table map."
+        )
+
+
 class GpuBatchRunner:
     """Double-buffered, single-worker async submission of one scoring function.
 

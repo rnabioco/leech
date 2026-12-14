@@ -600,7 +600,7 @@ class TestSignalKmerFieldParity:
         kept = [ri for ri in read_infos if _find_motif_positions(ri, motif_searcher, config)]
         assert kept
         mts = [ri.to_move_table() for ri in kept]
-        rs_chunks = _rs_extract_inference_chunks(
+        rs_chunks, _n_att, _n_fail = _rs_extract_inference_chunks(
             str(TRNA_POD5),
             read_ids=[ri.read_id for ri in kept],
             sequences=[_extraction_sequence(ri, config) for ri in kept],

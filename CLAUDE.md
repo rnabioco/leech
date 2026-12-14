@@ -341,7 +341,13 @@ counter; `prepare_training_data_parallel` reports them on the "Read yield"
 line and as `stats["refinement"]` (-> `prepare_config.json`), warns on any,
 and raises above `MAX_FAILED_READ_FRACTION`. Ignoring `refined` again would
 let those chunks sit in a different base-to-signal frame from the rest of the
-corpus with nothing to say so.
+corpus with nothing to say so. Predict applies the same rule to the reads it
+scores: `extract_inference_chunks`/`extract_chunks_from_preloaded` return
+`(chunks, n_refine_attempted, n_refine_failed)` (the shared `RefineOutcome`
+tally in `types.rs`), the Python paths read `LeechRead.metadata["refine_failed"]`,
+and `inference.helpers.RefineTally` logs, warns and raises once at the end of
+the run, for single-model and bundle predict alike
+(`tests/test_predict_refine_failures.py` holds the two backends to one count).
 
 ### POD5 access from Rust
 

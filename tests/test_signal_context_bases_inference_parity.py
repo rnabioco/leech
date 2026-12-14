@@ -131,7 +131,7 @@ def _run_both_backends(
             base_justify=base_justify,
             signal_context_bases=(left_bases, right_bases),
         )
-        rs_chunks = _rs_extract_inference_chunks(
+        rs_chunks, _n_att, _n_fail = _rs_extract_inference_chunks(
             str(TRNA_POD5),
             read_ids=rs_meta[0],
             sequences=rs_meta[1],

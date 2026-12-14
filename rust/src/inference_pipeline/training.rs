@@ -22,8 +22,8 @@ use escapepod_signal::seq_encoding::KmerContext;
 use crate::kmer_levels::KmerLevels;
 
 use super::types::{
-    PipelineConfig, TrainingChunkResult, build_anchor, build_config, read_rows_with_rel,
-    resolve_signal_context_bases,
+    PipelineConfig, RefineOutcome, TrainingChunkResult, build_anchor, build_config,
+    read_rows_with_rel, resolve_signal_context_bases,
 };
 
 /// Raw per-base dwell, straight from the map -- not one of `ChunkSpec`'s
@@ -285,35 +285,6 @@ fn process_one_read_training(
     }
 }
 
-/// Whether one read's base-to-signal map went through the refinement DP
-/// (issue #514 S10).
-///
-/// escapepod's `chunk::process_read` leaves the move-table map in place when
-/// refinement was requested but could not run (empty/mismatched levels, an
-/// out-of-range boundary, a DP band it could not build) and says so through
-/// `ProcessedRead::refined`. Ignoring that flag made the fallback silent; the
-/// Python backend's `SigMapRefiner.refine_with_status` reports the same thing,
-/// and both are counted against the same set of reads (those submitted, i.e.
-/// with at least one focus base).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RefineOutcome {
-    /// Refinement not configured (`cfg.process.refine` is `None`), or the read
-    /// never reached it.
-    NotAttempted,
-    Refined,
-    Failed,
-}
-
-impl RefineOutcome {
-    fn of(cfg: &PipelineConfig<'_>, processed: &chunk::ProcessedRead) -> Self {
-        match (cfg.process.refine.is_some(), processed.refined) {
-            (false, _) => RefineOutcome::NotAttempted,
-            (true, true) => RefineOutcome::Refined,
-            (true, false) => RefineOutcome::Failed,
-        }
-    }
-}
-
 /// Run per-read training extraction in parallel (rayon, GIL released),
 /// then convert results to Python dicts with numpy arrays.
 ///
@@ -395,15 +366,8 @@ fn _process_and_convert_training<'py>(
             .collect()
     });
 
-    let n_refine_failed = per_read
-        .iter()
-        .filter(|(_, o)| *o == RefineOutcome::Failed)
-        .count();
-    let n_refine_attempted = n_refine_failed
-        + per_read
-            .iter()
-            .filter(|(_, o)| *o == RefineOutcome::Refined)
-            .count();
+    let (n_refine_attempted, n_refine_failed) =
+        RefineOutcome::tally(per_read.iter().map(|(_, o)| *o));
 
     // Phase 3: Convert to Python dicts (needs GIL)
     let mut results: Vec<Py<PyAny>> = Vec::new();
