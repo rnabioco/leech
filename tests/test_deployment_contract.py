@@ -19,8 +19,11 @@ from leech.deployment import (
     check_recorded_preprocessing,
     config_molecule,
     config_sample_rates,
+    deployment_channels,
+    deployment_geometry,
     deployment_preprocessing,
     deployment_provenance,
+    escpod_blockers,
     resolve_molecule,
 )
 
@@ -274,6 +277,190 @@ def test_fixture_pod5s_pass_their_own_chemistry(pod5, config):
     check_deployment_against_data(config, FIXTURES / pod5)
 
 
+# ── settings escapepod cannot represent (issue #561) ────────────────────────
+
+
+@pytest.mark.parametrize(
+    "setting,value",
+    [("signal_context_bases", [8, 20]), ("mask_seq_side", "left"), ("anchor", "basecall")],
+)
+def test_a_setting_escapepod_has_no_key_for_is_a_blocker(setting, value):
+    blockers = escpod_blockers({**DNA_CONFIG, setting: value})
+    assert [(b["setting"], b["value"]) for b in blockers] == [(setting, value)]
+    # And it is not smuggled into the block escapepod would refuse wholesale.
+    assert set(deployment_preprocessing({**DNA_CONFIG, setting: value})) <= ESCAPEPOD_ACCEPTED
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"signal_context_bases": None, "mask_seq_side": None, "anchor": "reference"},
+    ],
+)
+def test_null_or_absent_settings_block_nothing(config):
+    assert escpod_blockers(config) == []
+
+
+# ── the windows the model reads (issue #561) ────────────────────────────────
+
+GEOMETRY_CONFIG = {
+    "signal_len": 390,
+    "kmer_len": 11,
+    "feature_start": 0,
+    "feature_end": 20,
+    "left_context": 90,
+    "right_context": 300,
+    "dwell_offset": 0,
+}
+
+
+def _geometry(*, wide=True, features=True, **overrides):
+    return deployment_geometry(
+        {**GEOMETRY_CONFIG, **overrides}, requires_features=features, wide_features=wide
+    )
+
+
+def test_wide_model_reads_the_whole_stored_window():
+    assert _geometry() == {
+        "signal_context": [90, 300],
+        "signal_len": 390,
+        "feature_start": 0,
+        "feature_end": 20,
+        "feature_width": 21,
+        "dwell_offset": 0,
+    }
+
+
+def test_model_without_features_has_no_feature_window():
+    assert _geometry(features=False) == {"signal_context": [90, 300], "signal_len": 390}
+
+
+@pytest.mark.parametrize(
+    "corpus,signal_len,expected",
+    [
+        ([90, 300], 390, [90, 300]),  # exact: asymmetric stays asymmetric
+        ([200, 200], 400, [200, 200]),
+        ([90, 300], 290, [40, 250]),  # centre-cropped by 50 on each side
+        ([90, 300], 289, [40, 249]),  # odd surplus comes off the right
+        ([90, 200], 390, [90, 200]),  # narrower than signal_len: zero-filled on the right
+    ],
+)
+def test_signal_context_follows_the_centre_crop(corpus, signal_len, expected):
+    got = _geometry(
+        left_context=None,
+        right_context=None,
+        corpus_signal_context=corpus,
+        signal_len=signal_len,
+    )
+    assert got["signal_context"] == expected
+
+
+def test_an_unresolvable_signal_context_is_omitted_not_guessed(caplog):
+    caplog.set_level(logging.WARNING)
+    assert "signal_context" not in _geometry(left_context=None, right_context=None)
+    assert "omitted" in caplog.text
+
+
+def test_unrecorded_feature_window_of_a_wide_model_is_omitted(caplog):
+    caplog.set_level(logging.WARNING)
+    assert "feature_start" not in _geometry(feature_start=None, feature_end=None)
+    assert "omitted" in caplog.text
+
+
+@pytest.mark.parametrize("model_type", ["ConvLSTMDwell", "TCNDwellResidualLN"])
+@pytest.mark.parametrize("dwell_offset", [0, 3])
+@pytest.mark.parametrize(
+    "left,right,signal_len",
+    [(30, 40, 70), (None, None, 121), (None, None, 160), (None, None, 200)],
+    ids=["around-focus", "centre-crop", "exact", "zero-filled"],
+)
+def test_geometry_describes_the_tensors_the_dataset_feeds_the_model(
+    model_type, dwell_offset, left, right, signal_len
+):
+    """The one check that matters: against `LeechDataset`, not a second copy of its rule.
+
+    Every stored value is its own position relative to the focus, so the first
+    and last column of what the dataset yields read back as window offsets.
+    """
+    import numpy as np
+
+    from leech.dataset import LeechDataset
+    from leech.models import requires_features, wide_features
+
+    corpus_context, kmer_len = (60, 100), 11
+    feat_start, feat_end = -12, 15
+    offsets = np.arange(feat_start, feat_end + 1, dtype=np.float32)
+    chunk = {
+        "signal": np.arange(-corpus_context[0], corpus_context[1], dtype=np.float32),
+        "sequence": "A" * kmer_len,
+        "dwell": offsets,
+        "features": np.stack([offsets, offsets]),
+        "feature_start": feat_start,
+        "feature_end": feat_end,
+        "focus_signal_pos": corpus_context[0],
+        "label_int": 0,
+        "read_id": "r",
+    }
+    dataset = LeechDataset(
+        chunks=[chunk],
+        signal_len=signal_len,
+        kmer_len=kmer_len,
+        model_type=model_type,
+        dwell_offset=dwell_offset,
+        left_context=left,
+        right_context=right,
+        seq_encoding="base_onehot",
+    )
+    item = dataset[0]
+    geometry = deployment_geometry(
+        {
+            "signal_len": signal_len,
+            "kmer_len": kmer_len,
+            "left_context": left,
+            "right_context": right,
+            "corpus_signal_context": list(corpus_context),
+            "feature_start": feat_start,
+            "feature_end": feat_end,
+            "dwell_offset": dwell_offset,
+        },
+        requires_features=requires_features(model_type),
+        wide_features=wide_features(model_type),
+    )
+
+    before, after = geometry["signal_context"]
+    expected = np.zeros(geometry["signal_len"], dtype=np.float32)
+    expected[: before + after] = np.arange(-before, after)
+    np.testing.assert_array_equal(item["signal"].reshape(-1).numpy(), expected)
+
+    row = item["features"][0]
+    assert (float(row[0]), float(row[-1])) == (geometry["feature_start"], geometry["feature_end"])
+    assert row.numel() == geometry["feature_width"]
+    assert geometry["dwell_offset"] == (0 if wide_features(model_type) else dwell_offset)
+
+
+def test_channels_name_the_rows_the_model_was_trained_on(caplog):
+    caplog.set_level(logging.WARNING)
+    rows = ["dwell", "level_mean", "kmer_residual"]
+    cfg = {"signal_in_channels": 2, "num_features": 3, "feature_channels": rows}
+    assert deployment_channels(cfg, requires_features=True) == {
+        "signal": {"order": ["signal", "signal_kmer_residual"]},
+        "features": {"order": rows},
+    }
+    # Without a level table prepare drops the residual rows it was asked for.
+    unrefined = deployment_channels({**cfg, "num_features": 2}, requires_features=True)
+    assert unrefined["features"]["order"] == ["dwell", "level_mean"]
+    assert deployment_channels({"signal_mode": "residual"}, requires_features=False) == {
+        "signal": {"order": ["signal_kmer_residual"]}
+    }
+    assert not caplog.text
+    # Rows the recorded names do not account for: omitted, never mislabelled.
+    assert "features" not in deployment_channels(
+        {**cfg, "num_features": 23}, requires_features=True
+    )
+    assert "omitted" in caplog.text
+
+
 # ── round trip through the shipped artifacts ────────────────────────────────
 
 
@@ -321,6 +508,69 @@ def test_onnx_contract_of_a_legacy_checkpoint_is_forward_rna(tmp_path, model_con
         "molecule": "rna",
         "refine_revision": "legacy",
     }
+
+
+def test_onnx_contract_carries_geometry_and_marks_blockers(tmp_path, model_config, caplog):
+    """A model escapepod cannot represent still exports (leech predict supports
+    it), but its sidecar and the log both say it must not be bundled for escpod."""
+    pytest.importorskip("onnx")
+    pytest.importorskip("onnxscript")
+    from leech.model_export import export_single_model_onnx
+
+    caplog.set_level(logging.WARNING)
+    base = {
+        "feature_start": -8,
+        "feature_end": 12,
+        "dwell_offset": 2,
+        "corpus_signal_context": [100, 300],
+        "feature_channels": ["dwell", "dwell_log", "level_mean", "level_median", "level_std"],
+    }
+    out = tmp_path / "ok.onnx"
+    export_single_model_onnx(_model_dir(tmp_path, model_config, "ok", base), out, verify=False)
+    meta = json.loads(out.with_suffix(".json").read_text())
+    assert meta["escpod_blockers"] == []
+    assert "NOT deployable" not in caplog.text
+    # ConvLSTMDwell reads the k-mer window, so the graph's own feature axis is
+    # 11 wide while the corpus stored 21.
+    assert meta["geometry"] == {
+        "signal_len": 400,
+        "signal_context": [100, 300],
+        "feature_start": -3,
+        "feature_end": 7,
+        "feature_width": 11,
+        "dwell_offset": 2,
+    }
+    shapes = {i["name"]: i["shape"] for i in meta["inputs"]}
+    assert shapes["features"][-1] == meta["geometry"]["feature_width"]
+    assert len(meta["channels"]["features"]["order"]) == shapes["features"][1]
+
+    out = tmp_path / "blocked.onnx"
+    blocked = {**base, "signal_context_bases": [8, 20], "mask_seq_side": "left"}
+    export_single_model_onnx(
+        _model_dir(tmp_path, model_config, "blocked", blocked), out, verify=False
+    )
+    meta = json.loads(out.with_suffix(".json").read_text())
+    assert [b["setting"] for b in meta["escpod_blockers"]] == [
+        "signal_context_bases",
+        "mask_seq_side",
+    ]
+    assert "signal_context" not in meta["geometry"]
+    assert set(meta["preprocessing"]) <= ESCAPEPOD_ACCEPTED
+    assert "NOT deployable to escpod" in caplog.text
+
+
+def test_bundle_marks_blockers_and_bundle_info_shows_them(tmp_path, model_config, capsys):
+    from leech.bundling import create_bundle, list_bundle_models
+    from leech.commands.bundle import handle_bundle_info
+
+    dirs = {
+        p: _model_dir(tmp_path, model_config, p, {"mask_seq_side": "left"}) for p in ("A_B", "A_C")
+    }
+    path = tmp_path / "bundle.pt"
+    create_bundle(dirs, path, "pairwise", "0.1.0")
+    assert [b["setting"] for b in list_bundle_models(path)["escpod_blockers"]] == ["mask_seq_side"]
+    handle_bundle_info(path)
+    assert "mask_seq_side" in capsys.readouterr().out
 
 
 def test_bundle_round_trips_the_deployment_contract(tmp_path, model_config):

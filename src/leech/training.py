@@ -3515,6 +3515,10 @@ def train_model(
         # the corpus's actual stored width (introspected, not read from this
         # sidecar), which is the fixed emitted width in either mode.
         "signal_context_bases": prepare_metadata.get("signal_context_bases"),
+        # The corpus's stored sample window. Never read by predict; it is what
+        # `leech.deployment` resolves the effective window from when
+        # left_context/right_context above are unset (#561).
+        "corpus_signal_context": prepare_metadata.get("signal_context"),
         # Provenance
         "leech_version": leech.__version__,
         "git_commit": leech._get_git_revision(),

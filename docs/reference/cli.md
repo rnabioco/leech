@@ -613,6 +613,11 @@ declared molecule and sample rate against the POD5 run info. A bundle written
 before this was recorded is read as direct RNA, forward strand, legacy
 refinement frame, with the sample rate unverified.
 
+A bundle whose members use a setting `escpod` cannot represent
+(`--signal-context-bases`, `--mask-seq-side`, `--anchor basecall`) is still
+written, because `leech predict` supports all of them. It is marked in the
+metadata as `escpod_blockers`, and `bundle-info` lists the settings.
+
 ### leech model calibrate
 
 Learn post-hoc calibration on the validation set. Binary models use Platt scaling (fits `a, b` so `sigmoid(a*logit + b)` is better calibrated). Multiclass models use temperature (default), matrix, or Dirichlet scaling.
@@ -659,19 +664,23 @@ leech model export --model-dir DIR --output FILE [--format torch|onnx]
 | `--format` | `torch` | `torch` or `onnx` |
 
 With `--format onnx`, a `.json` contract is written beside the graph. It names
-each input's role and the output convention, and carries two blocks taken from
-the checkpoint's recorded config (never from CLI defaults):
+each input's role and the output convention, and carries these blocks, taken
+from the checkpoint's recorded config (never from CLI defaults):
 
 | Block | Keys | Use |
 |---|---|---|
 | `preprocessing` | `strand_policy`, `molecule`, `sample_rate`, `refine_revision` | Copy verbatim into an escapepod bundle's `waveform_model.preprocessing` (escapepod >= 0.37.0). Only keys escapepod accepts there. |
+| `geometry` | `signal_context`, `signal_len`, `feature_start`, `feature_end`, `feature_width`, `dwell_offset` | The windows the model reads, after training narrowed what the corpus stored. `dwell_offset` is already included in `feature_start`/`feature_end`; do not apply it again. |
+| `channels` | `signal.order`, `features.order` | The rows of those two tensors, by name |
+| `escpod_blockers` | `setting`, `value`, `reason` per entry | Not empty: do not put this model in an escapepod bundle. `escpod` has no key for these settings and would score the model on different inputs without an error. |
 | `provenance` | `chemistry`, `kmer_table_sha256`, `refine_kmer_center_idx`, `sample_rates`, `escapepod_version` | Names and hashes, not rules |
 
 A key that cannot be resolved is left out, which escapepod reads as its
 default: no `sample_rate` when the corpus recorded none or several (unchecked),
 no `molecule` for a `custom` chemistry whose run metadata does not settle it
 (read as `rna`). A checkpoint from before this was recorded exports as
-`forward` / `rna` / `legacy`.
+`forward` / `rna` / `legacy`. A window or row order in `geometry` or `channels`
+that the config cannot support is left out too, with a warning.
 
 **Example:**
 

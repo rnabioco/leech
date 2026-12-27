@@ -23,6 +23,14 @@ load. Chemistry name and level-table hash travel beside it, in
 :func:`deployment_provenance` (names are provenance; resolved values are the
 contract, D11).
 
+Two more blocks travel beside it (issue #561), so a builder never re-derives a
+window from the corpus's ``prepare_config.json``:
+
+* :func:`deployment_geometry` / :func:`deployment_channels`: the windows and
+  rows the *model* reads, after training narrowed what the corpus stored;
+* :func:`escpod_blockers`: recorded settings escapepod has no key for. A model
+  with any must not be put in an escapepod bundle.
+
 Every value is **derived from the checkpoint's recorded config** -- what the
 corpus was prepared with -- and never from a CLI default: a flag's default is
 what the *next* run would do, not what this model saw. A value the config
@@ -55,6 +63,34 @@ MOLECULES = ("rna", "dna")
 #: What a model that records none of these means: direct RNA, forward strand,
 #: legacy refinement frame -- the only configuration before #514.
 LEGACY_MOLECULE = "rna"
+
+#: Recorded settings with no key in escapepod's ``waveform_model.preprocessing``
+#: and nothing in its loader that notices: ``(setting, value that is fine, why
+#: any other is not)``. escapepod builds the default window instead, every
+#: tensor keeps its shape, and each read scores on inputs the model never saw.
+#: A setting escapepod does have a key for (``signal_norm``,
+#: ``recover_softclip_signal``, ...) is left to its loader, which refuses an
+#: unsupported value by name.
+_ESCPOD_UNREPRESENTABLE: tuple[tuple[str, Any, str], ...] = (
+    (
+        "signal_context_bases",
+        None,
+        "the signal window is defined in bases per read; escapepod cuts a fixed "
+        "number of samples around the focus",
+    ),
+    (
+        "mask_seq_side",
+        None,
+        "the sequence branch was trained with one side of the focus base blanked; "
+        "escapepod feeds the full sequence",
+    ),
+    (
+        "anchor",
+        "reference",
+        "chunks were placed in basecall coordinates; escapepod places them at the "
+        "reference junction",
+    ),
+)
 
 
 def molecule_from_evidence(verification: Mapping[str, Any] | None) -> str | None:
@@ -181,6 +217,160 @@ def deployment_provenance(config: Mapping[str, Any]) -> dict[str, Any]:
         "sample_rates": config_sample_rates(config),
         "escapepod_version": config.get("escapepod_version"),
     }
+
+
+def escpod_blockers(config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The recorded settings that make a model not deployable to escapepod.
+
+    One ``{"setting", "value", "reason"}`` per setting, empty when there are
+    none. ``leech predict`` implements all of them, so an export or a bundle is
+    marked and warned about rather than refused; a builder of escapepod bundles
+    must refuse a non-empty list.
+    """
+    return [
+        {"setting": key, "value": config[key], "reason": reason}
+        for key, supported, reason in _ESCPOD_UNREPRESENTABLE
+        if config.get(key) is not None and config[key] != supported
+    ]
+
+
+def warn_escpod_blockers(blockers: list[dict[str, Any]], *, what: str) -> None:
+    """Log that ``what`` is not deployable to escapepod, naming each setting."""
+    if blockers:
+        logger.warning(
+            "%s is NOT deployable to escpod, which would score it on different inputs "
+            "without an error: %s",
+            what,
+            "; ".join(f"{b['setting']}={b['value']!r} ({b['reason']})" for b in blockers),
+        )
+
+
+def _effective_signal_context(config: Mapping[str, Any]) -> list[int] | None:
+    """Samples ``[left, right)`` of the focus the model reads, or None if unknown.
+
+    Training either crops around the focus (``left_context``/``right_context``)
+    or centre-crops the stored chunk to ``signal_len``, which keeps an
+    asymmetric corpus asymmetric. A stored chunk narrower than ``signal_len`` is
+    zero-filled on the right, which is what escapepod does with a
+    ``signal_context`` narrower than ``signal_len``, so it is returned as is.
+    """
+    if config.get("signal_context_bases") is not None:
+        return None  # not sample-defined; `escpod_blockers` names it
+    left, right = config.get("left_context"), config.get("right_context")
+    if left is not None and right is not None:
+        return [int(left), int(right)]
+    stored = config.get("corpus_signal_context")
+    if stored is None:
+        logger.warning(
+            "This model records neither left_context/right_context nor its corpus's "
+            "signal_context; the effective 'signal_context' is omitted."
+        )
+        return None
+    left, right = (int(v) for v in stored)
+    signal_len = int(config["signal_len"])
+    if signal_len >= left + right:
+        return [left, right]
+    left -= (left + right - signal_len) // 2
+    return [left, signal_len - left]
+
+
+def _effective_feature_window(
+    config: Mapping[str, Any], *, wide_features: bool
+) -> tuple[int, int, int] | None:
+    """``(start, end, applied dwell_offset)`` of the feature tensor, or None.
+
+    The rule is ``LeechDataset._prepare_features``: an architecture that reads
+    the full window ignores ``dwell_offset``; any other is handed the k-mer
+    window, shifted by it, whenever the corpus stored a wider one.
+    """
+    from leech.chunking import feature_window_from_metadata
+
+    kmer_len = int(config["kmer_len"])
+    offset = int(config.get("dwell_offset") or 0)
+    start, end = feature_window_from_metadata(config, kmer_len // 2)
+    if start is None or end is None:
+        if wide_features or offset:
+            logger.warning(
+                "This model records no feature window; the effective "
+                "'feature_start'/'feature_end' are omitted."
+            )
+            return None
+    elif wide_features or end - start + 1 <= kmer_len:
+        return start, end, 0
+    start = -(kmer_len // 2) + offset
+    return start, start + kmer_len - 1, offset
+
+
+def deployment_geometry(
+    config: Mapping[str, Any], *, requires_features: bool, wide_features: bool
+) -> dict[str, Any]:
+    """The windows the model reads, in escapepod's spelling (issue #561).
+
+    What the corpus stored and what the model reads differ whenever training
+    narrowed the signal (``left_context``/``right_context``, ``signal_len``) or
+    the features (a k-mer-window architecture on a wide corpus, moved by
+    ``dwell_offset``). These are the values after that: ``signal_context``,
+    ``signal_len``, ``feature_start``, ``feature_end`` (inclusive),
+    ``feature_width``, and ``dwell_offset``.
+
+    ``dwell_offset`` is the shift **already included** in
+    ``feature_start``/``feature_end``, so a consumer must not apply it again; it
+    is 0 for an architecture that reads the full window, where the recorded
+    value does nothing. A window the config cannot support is omitted and
+    logged. A model without a features input has no feature keys.
+    """
+    out: dict[str, Any] = {"signal_len": int(config["signal_len"])}
+    context = _effective_signal_context(config)
+    if context is not None:
+        out["signal_context"] = context
+    if requires_features:
+        window = _effective_feature_window(config, wide_features=wide_features)
+        if window is not None:
+            start, end, offset = window
+            out |= {
+                "feature_start": start,
+                "feature_end": end,
+                "feature_width": end - start + 1,
+                "dwell_offset": offset,
+            }
+    return out
+
+
+def deployment_channels(
+    config: Mapping[str, Any], *, requires_features: bool
+) -> dict[str, dict[str, list[str]]]:
+    """The rows of the signal and features tensors, by name and in order.
+
+    Shaped like escapepod's ``waveform_model.channels``. The features order is
+    omitted, and logged, when the recorded names do not account for the model's
+    ``num_features`` (dwell-template ratio rows, or a corpus from before the
+    list was recorded).
+    """
+    from leech.constants import DEFAULT_FEATURE_CHANNELS, resolve_stored_feature_channels
+    from leech.contract import level_channels_available
+
+    if int(config.get("signal_in_channels", 1)) > 1:
+        signal = ["signal", "signal_kmer_residual"]
+    elif config.get("signal_mode") == "residual" and level_channels_available(config):
+        signal = ["signal_kmer_residual"]
+    else:
+        signal = ["signal"]
+    out = {"signal": {"order": signal}}
+    if requires_features:
+        try:
+            order = resolve_stored_feature_channels(
+                config.get("feature_channels") or DEFAULT_FEATURE_CHANNELS,
+                int(config.get("num_features", 0)),
+            )
+        except ValueError:
+            logger.warning(
+                "This model's %s feature rows are not all named by its recorded "
+                "feature_channels; the features row order is omitted.",
+                config.get("num_features"),
+            )
+        else:
+            out["features"] = {"order": order}
+    return out
 
 
 def check_deployment_against_data(config: Mapping[str, Any], pod5_path: str | Path) -> dict:

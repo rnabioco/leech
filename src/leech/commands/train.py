@@ -268,6 +268,7 @@ def handle_train(
         # via --model-config must not replay it into train_model's
         # **model_kwargs, same reasoning as selection_metric above.
         "corpus_feature_channels",
+        "corpus_signal_context",
         "signal_kmer_context",
         "left_context",
         "right_context",

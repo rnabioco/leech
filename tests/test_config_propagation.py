@@ -591,7 +591,7 @@ class TestCLIMotif:
 
         corpus_channels = ["dwell", "dwell_log", "level_mean", "level_median", "level_std"]
         (tmp_path / "prepare_config.json").write_text(
-            json.dumps({"feature_channels": corpus_channels})
+            json.dumps({"feature_channels": corpus_channels, "signal_context": [200, 200]})
         )
         output_dir = tmp_path / "cli_feature_channels"
         result = CliRunner().invoke(
@@ -622,6 +622,7 @@ class TestCLIMotif:
         config = _read_config(output_dir)
         assert config["feature_channels"] == ["dwell", "level_mean"]
         assert config["corpus_feature_channels"] == corpus_channels
+        assert config["corpus_signal_context"] == [200, 200]
         assert config["num_features"] == 2
 
     def test_cli_train_unknown_feature_channel_errors(self, temp_chunks_file, tmp_path):

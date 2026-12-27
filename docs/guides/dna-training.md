@@ -178,7 +178,10 @@ runtime needs to score the model correctly, from the checkpoint's own config:
 
 The ONNX contract's `preprocessing` block is exactly what escapepod (>= 0.37.0)
 accepts in a bundle's `waveform_model.preprocessing`, so a builder copies it
-verbatim. `escpod classify` then refuses a POD5 sampled at another rate or
+verbatim. The contract's `geometry`, `channels` and `escpod_blockers` blocks are
+described in the [CLI reference](../reference/cli.md#leech-model-export);
+a model with a non-empty `escpod_blockers` must not be bundled for `escpod`.
+`escpod classify` then refuses a POD5 sampled at another rate or
 sequenced with the other molecule's kit, orients minus-strand records under
 `both`, and warns on a `legacy` frame.
 
