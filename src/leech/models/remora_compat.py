@@ -25,7 +25,7 @@ class RemoraModelWrapper:
     """
 
     def __init__(self, model_path: str | Path, device: str = "cpu"):
-        self.model: nn.Module = torch.jit.load(str(model_path), map_location=device)
+        self.model: nn.Module = torch.jit.load(str(model_path), map_location=device)  # ty: ignore[missing-attribute]
         self.model.eval()
         self.requires_features = False
         self.is_remora = True

@@ -138,7 +138,7 @@ def deserialize_traced_model(data: bytes, device: str = "cpu") -> torch.jit.Scri
         Use :func:`deserialize_exported_model` instead.
     """
     buf = io.BytesIO(data)
-    return torch.jit.load(buf, map_location=device)
+    return torch.jit.load(buf, map_location=device)  # ty: ignore[missing-attribute]
 
 
 def export_single_model(model_dir: Path, output_path: Path) -> Path:
