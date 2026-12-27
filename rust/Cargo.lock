@@ -440,8 +440,8 @@ dependencies = [
 
 [[package]]
 name = "escapepod-pod5"
-version = "0.37.0"
-source = "git+https://github.com/rnabioco/escapepod-rs?tag=v0.37.0#fc59599ef5ce5a66025aabe7e4c9af30e14ec4d5"
+version = "0.38.0"
+source = "git+https://github.com/rnabioco/escapepod-rs?tag=v0.38.0#84b084fd254396ea2132a56b65283886257e4508"
 dependencies = [
  "anyhow",
  "arrow",
@@ -461,8 +461,8 @@ dependencies = [
 
 [[package]]
 name = "escapepod-signal"
-version = "0.37.0"
-source = "git+https://github.com/rnabioco/escapepod-rs?tag=v0.37.0#fc59599ef5ce5a66025aabe7e4c9af30e14ec4d5"
+version = "0.38.0"
+source = "git+https://github.com/rnabioco/escapepod-rs?tag=v0.38.0#84b084fd254396ea2132a56b65283886257e4508"
 dependencies = [
  "anyhow",
  "escapepod-pod5",
