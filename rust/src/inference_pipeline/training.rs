@@ -49,34 +49,19 @@ fn window_over_bases(
     width: usize,
     n_bases: usize,
 ) -> Vec<f32> {
-    let fs = (base_idx + offsets.0).max(0) as usize;
-    let fe = ((base_idx + offsets.1 + 1) as usize).min(n_bases);
-    let left_pad = ((0i64 - (base_idx + offsets.0)).max(0)) as usize;
+    let start = base_idx + offsets.0;
+    let end = base_idx + offsets.1 + 1;
+    let fs = start.max(0) as usize;
+    // Clamped before the cast: a window ending before base 0 has a negative
+    // `end`, which `as usize` alone wraps to a huge one (issue #563).
+    let fe = end.clamp(0, n_bases as i64) as usize;
+    let left_pad = (-start).max(0) as usize;
     let mut out = vec![0.0f32; width];
-    if fs < fe {
-        let n = (fe - fs).min(width.saturating_sub(left_pad));
+    if fs < fe && left_pad < width {
+        let n = (fe - fs).min(width - left_pad);
         out[left_pad..left_pad + n].copy_from_slice(&values[fs..fs + n]);
     }
     out
-}
-
-/// The window's actual placed origin/end in the emitted `signal_len`-wide
-/// array. Identical to `(sig_start, sig_end)` when the request fits
-/// (`requested <= signal_len`); centre-cropped inward by `crop` samples on
-/// each side otherwise -- mirrors `place_window`'s own arithmetic
-/// (`escapepod_signal::chunk`) exactly, so a caller building
-/// `seq_to_sig_map` from `signal_kmer_inputs` gets offsets in the same frame
-/// `place_window` actually placed the signal in, not the raw pre-crop
-/// request (issue #343 / rnabioco/escapepod-rs#388).
-fn resolve_placed_window(sig_start: i64, sig_end: i64, signal_len: usize) -> (i64, i64) {
-    let requested = (sig_end - sig_start).max(0);
-    if requested <= signal_len as i64 {
-        (sig_start, sig_end)
-    } else {
-        let crop = (requested - signal_len as i64) / 2;
-        let start = sig_start + crop;
-        (start, start + signal_len as i64)
-    }
 }
 
 /// The anchor's offset within the emitted `signal_len`-wide array.
@@ -86,10 +71,8 @@ fn resolve_placed_window(sig_start: i64, sig_end: i64, signal_len: usize) -> (i6
 /// crops. In base-defined mode the number of samples spanning `L..R` bases
 /// varies read to read and chunk to chunk, landing on either side of
 /// `signal_len`, so the offset is resolved per chunk here via
-/// [`resolve_placed_window`], which replicates `place_window`'s own pad
-/// (left-aligned, zero-fill right) / centre-crop split
-/// (`escapepod_signal::chunk`) rather than the array contents themselves,
-/// which `cut_chunk` already cut.
+/// [`chunk::placed_window`], the pad / centre-crop split `cut_chunk` itself
+/// places the signal with.
 fn resolve_chunk_focus_signal_pos(
     win_left: i64,
     win_right: i64,
@@ -100,7 +83,7 @@ fn resolve_chunk_focus_signal_pos(
     if !bases_mode {
         return fixed_signal_context_left;
     }
-    let (placed_start, _) = resolve_placed_window(0, win_left + win_right, signal_len);
+    let (placed_start, _) = chunk::placed_window(0, win_left + win_right, signal_len);
     win_left - placed_start
 }
 
@@ -176,12 +159,12 @@ fn extract_training_chunks_from_read(
             // the signal whenever the base-defined window is wider than
             // `signal_len` and gets centre-cropped (issue #343). In sample
             // mode `left + right == signal_len` always, so `place_window`
-            // never crops and `resolve_placed_window` is a no-op there.
+            // never crops and `placed_window` is a no-op there.
             let (win_left, win_right) = spec_for_cut.signal_context;
             let raw_sig_start = c.focus_signal_pos - win_left;
             let raw_sig_end = c.focus_signal_pos + win_right;
             let (sig_start, sig_end) =
-                resolve_placed_window(raw_sig_start, raw_sig_end, cfg.spec.signal_len);
+                chunk::placed_window(raw_sig_start, raw_sig_end, cfg.spec.signal_len);
             let (seq_to_sig_map, ctx_bytes) =
                 chunk::signal_kmer_inputs(processed, sig_start, sig_end, cfg.spec.signal_len, ctx)
                     .unwrap_or_default();
@@ -614,19 +597,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_placed_window_is_a_no_op_when_the_request_fits() {
-        assert_eq!(resolve_placed_window(100, 300, 400), (100, 300));
-        // Exactly `signal_len` wide -- still the narrower-or-equal branch.
-        assert_eq!(resolve_placed_window(100, 500, 400), (100, 500));
+    fn window_over_bases_pads_a_window_that_ends_before_the_read() {
+        // Issue #563: `--feature-start -6 --feature-end -3`. At bases 0-2 the
+        // window lies wholly before the read; at base 3 it reaches base 0.
+        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let window = |base_idx| window_over_bases(&values, base_idx, (-6, -3), 4, values.len());
+        for base_idx in 0..3 {
+            assert_eq!(window(base_idx), [0.0; 4], "base {base_idx}");
+        }
+        assert_eq!(window(3), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(window(7), [2.0, 3.0, 4.0, 5.0]);
     }
 
     #[test]
-    fn resolve_placed_window_centre_crops_when_the_request_is_wider() {
-        // requested = 1572, signal_len = 1128, crop = (1572-1128)/2 = 222 --
-        // the exact numbers from the issue #343 repro.
-        let (start, end) = resolve_placed_window(1000, 2572, 1128);
-        assert_eq!(start, 1000 + 222);
-        assert_eq!(end - start, 1128);
+    fn window_over_bases_pads_a_window_that_starts_past_the_read() {
+        let values = [1.0, 2.0, 3.0];
+        let window = |base_idx| window_over_bases(&values, base_idx, (2, 4), 3, values.len());
+        assert_eq!(window(2), [0.0; 3]);
+        assert_eq!(window(0), [3.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -686,7 +674,7 @@ mod tests {
         // Sanity check this synthetic case actually exercises centre-crop.
         assert!(raw_sig_end - raw_sig_start > signal_len as i64);
 
-        let (sig_start, sig_end) = resolve_placed_window(raw_sig_start, raw_sig_end, signal_len);
+        let (sig_start, sig_end) = chunk::placed_window(raw_sig_start, raw_sig_end, signal_len);
         let ctx = KmerContext {
             before: 0,
             after: 0,

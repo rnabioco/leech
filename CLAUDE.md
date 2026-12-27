@@ -433,8 +433,8 @@ than `signal_len`) places the signal at `sig_start + crop`
 `signal_kmer_inputs` the pre-crop `(sig_start, sig_end)` — `focus ± left/right`
 — disagrees with that by exactly `crop` samples: `seq_to_sig_map` values come
 back shifted, and can exceed `signal_len` outright. `extractor.py`'s `get_chunk`
-and `training.rs`'s `resolve_placed_window` (`inference_pipeline/training.rs`)
-now resolve the placed origin first and key `seq_to_sig_map` off that — a
+and `training.rs` (through escapepod's own `chunk::placed_window`, never a local
+copy) now resolve the placed origin first and key `seq_to_sig_map` off that — a
 no-op in the pad branch (`win_start == sig_start` there), so only centre-crop
 was ever affected. `cut_chunk`'s own internal `SignalKmer` arm had the same bug
 in the pinned upstream crate itself (rnabioco/escapepod-rs#388); `inference.rs`'s
