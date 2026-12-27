@@ -10,6 +10,7 @@ never guessed.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,33 @@ class RunMetadata:
         return {k: sorted(v) for k, v in self.__dict__.items()}
 
 
+def _pod5_files(source: Path) -> list[Path]:
+    """The POD5 files of ``source``: the ones escapepod's ``Dataset`` would open.
+
+    Recursive, like every signal reader (issue #564), and through symlinked
+    directories, which ``Path.rglob`` does not follow. Not
+    ``DatasetReader(source).paths``: opening one warms the read-id indexes on
+    Rust threads (see :func:`read_run_metadata`).
+    """
+    if not source.is_dir():
+        return [source]
+    files: list[Path] = []
+    pending, seen = [source], set()
+    while pending:
+        directory = pending.pop()
+        real = os.path.realpath(directory)
+        if real in seen:  # a symlink back up the tree
+            continue
+        seen.add(real)
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir():
+                    pending.append(Path(entry.path))
+                elif entry.name.endswith(".pod5"):
+                    files.append(Path(entry.path))
+    return sorted(files)
+
+
 def read_run_metadata(pod5_path: Path) -> RunMetadata:
     """Run metadata of a POD5 file or directory; empty (unknown) if unreadable."""
     meta = RunMetadata()
@@ -45,8 +73,7 @@ def read_run_metadata(pod5_path: Path) -> RunMetadata:
     try:
         import escapepod
 
-        path = Path(pod5_path)
-        files = sorted(path.glob("*.pod5")) if path.is_dir() else [path]
+        files = _pod5_files(Path(pod5_path))
         run_infos = [ri for f in files for ri in escapepod.Reader(str(f)).run_infos]
     except Exception as e:  # unreadable source: unverified, not an error here
         logger.debug("could not read run info from %s: %s", pod5_path, e)
