@@ -241,8 +241,23 @@ def export_single_model_onnx(
     # The deployment contract (issue #514 S14), from the checkpoint's own
     # recorded config: `preprocessing` holds only keys escapepod's
     # `waveform_model.preprocessing` accepts, so a bundle builder copies it
-    # verbatim; names and hashes ride beside it in `provenance`.
-    from leech.deployment import deployment_preprocessing, deployment_provenance
+    # verbatim; names and hashes ride beside it in `provenance`. `geometry` and
+    # `channels` are the windows and rows this graph's inputs hold, resolved
+    # here so a builder does not re-derive them (issue #561).
+    from leech.deployment import (
+        deployment_channels,
+        deployment_geometry,
+        deployment_preprocessing,
+        deployment_provenance,
+        escpod_blockers,
+        warn_escpod_blockers,
+    )
+    from leech.models.inference_wrapper import _resolve_requires_features, resolve_wide_features
+
+    model_name = config.get("model_name", "")
+    requires_features = _resolve_requires_features(model, model_name)
+    blockers = escpod_blockers(config)
+    warn_escpod_blockers(blockers, what=str(output_path))
 
     meta = contract(
         specs,
@@ -250,7 +265,14 @@ def export_single_model_onnx(
         opset=opset,
         extra={
             "model_name": config.get("model_name"),
+            "escpod_blockers": blockers,
             "preprocessing": deployment_preprocessing(config),
+            "geometry": deployment_geometry(
+                config,
+                requires_features=requires_features,
+                wide_features=resolve_wide_features(model, model_name),
+            ),
+            "channels": deployment_channels(config, requires_features=requires_features),
             "provenance": deployment_provenance(config),
             "leech_config": config,
         },

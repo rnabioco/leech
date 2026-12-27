@@ -210,6 +210,7 @@ _TRAINING_PARAMS = {
     "cl_lambda",
     "checkpoint_metric",
     "signal_mode",
+    "corpus_signal_context",
     "gpus",
     "resume_from",
 }

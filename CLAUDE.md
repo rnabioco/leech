@@ -1073,7 +1073,12 @@ checkpoint's recorded config, never a CLI default, and one the config cannot
 support is omitted and logged, never guessed. `leech model bundle` stores the
 same block and members must agree on it; predict refuses a stored block that
 disagrees with the bundle's own config, or a POD5 whose run info contradicts
-the declared rate or molecule. A model recording neither chemistry nor molecule
+the declared rate or molecule. Beside it, `geometry`/`channels` carry the windows
+and rows the model reads *after* training narrowed them (`dwell_offset` is
+already folded into the feature window), and `escpod_blockers` lists settings
+escapepod has no key for and would mis-score in silence (`signal_context_bases`,
+`mask_seq_side`, `anchor=basecall`): marked and warned, never put in
+`preprocessing` (issue #561). A model recording neither chemistry nor molecule
 is legacy direct RNA, and a contradiction there only warns.
 
 ### The label-divergence guard (issue #402)

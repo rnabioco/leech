@@ -250,10 +250,19 @@ def _bundle_metadata_base(architecture: str, version: str, full_config: dict) ->
     member's recorded config: ``preprocessing`` (the keys escapepod accepts in
     ``waveform_model.preprocessing``) and ``deployment_provenance``. Members
     already agree on it (:func:`_validate_arch_match`). A bundle written before
-    S14 carries neither and is read as legacy direct RNA.
+    S14 carries neither and is read as legacy direct RNA. ``escpod_blockers``
+    lists the settings that make these models not deployable to escapepod
+    (issue #561); ``leech predict`` supports them, so the bundle is still written.
     """
-    from leech.deployment import deployment_preprocessing, deployment_provenance
+    from leech.deployment import (
+        deployment_preprocessing,
+        deployment_provenance,
+        escpod_blockers,
+        warn_escpod_blockers,
+    )
 
+    blockers = escpod_blockers(full_config)
+    warn_escpod_blockers(blockers, what="This bundle")
     return {
         "bundle_version": version,
         "architecture": architecture,
@@ -262,6 +271,7 @@ def _bundle_metadata_base(architecture: str, version: str, full_config: dict) ->
         "git_commit": leech._get_git_revision(),
         "preprocessing": deployment_preprocessing(full_config),
         "deployment_provenance": deployment_provenance(full_config),
+        "escpod_blockers": blockers,
     }
 
 
