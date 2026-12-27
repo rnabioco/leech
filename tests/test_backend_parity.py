@@ -314,6 +314,30 @@ class TestBackendFieldParity:
         )
         _assert_npz_parity(py, rs)
 
+    def test_feature_window_entirely_before_the_read(self, _rust_available, tmp_path):
+        """A window that ends before base 0 pads; it does not fail the batch (#563).
+
+        ``--feature-start -6 --feature-end -3`` at focus base 0 or 1 covers only
+        bases before the read. Rust cast the negative window end to ``usize``,
+        which wrapped, and the copy then sliced out of bounds: one such read
+        panicked and took the whole prepare run with it.
+
+        No motif and ``kmer_context=0`` makes every base a focus base, edges
+        included, so each fixture read supplies bases 0 and 1.
+        """
+        config = _config(feature_start=-6, feature_end=-3)
+        config.motif.motif = None
+        config.chunk.kmer_context = 0
+        py, rs = _run_both_backends(config, tmp_path)
+        for base_idx, n_covered in [(0, 0), (1, 0), (2, 0), (3, 1), (6, 4)]:
+            for name, npz in (("python", py), ("rust", rs)):
+                rows = npz["dwells_flat"][npz["base_indices"] == base_idx]
+                assert len(rows), f"no {name} chunk at focus base {base_idx}"
+                pad = 4 - n_covered
+                assert not rows[:, :pad].any(), f"{name} base {base_idx}: padding is not zero"
+                assert rows[:, pad:].all(), f"{name} base {base_idx}: covered bases are zero"
+        _assert_npz_parity(py, rs)
+
     @pytest.mark.parametrize(
         "feature_channels",
         [
