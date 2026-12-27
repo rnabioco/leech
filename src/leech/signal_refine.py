@@ -62,10 +62,11 @@ REFINE_PRESET_DOC = "escapepod RefineSettings::move_table_refinement"
 
 def load_kmer_table(table_path: Path) -> tuple[dict[str, float], int]:
     """
-    Load kmer level table from TSV file, with pickle caching for fast reload.
+    Load kmer level table from a TSV file (optionally gzipped).
 
-    On first load, parses the TSV/gzip source and writes a `.pkl` cache file
-    alongside it. Subsequent loads use the pickle (~10x faster than gzip TSV).
+    Parsed from the table itself on every call, never from a cache beside it:
+    ``kmer_table_sha256`` hashes this file, and a cache validated by mtime could
+    return another table's levels under that hash (issue #565).
 
     Expected format: tab-separated with columns 'kmer' and 'level_mean'
     (or first two columns if no header).
@@ -76,18 +77,6 @@ def load_kmer_table(table_path: Path) -> tuple[dict[str, float], int]:
     Returns:
         Tuple of (kmer_to_level dict, kmer_length)
     """
-    import pickle
-
-    # Check for pickle cache (same path with .pkl extension appended)
-    cache_path = Path(str(table_path) + ".pkl")
-    if cache_path.exists() and cache_path.stat().st_mtime >= table_path.stat().st_mtime:
-        with open(cache_path, "rb") as f:
-            kmer_to_level, kmer_len = pickle.load(f)
-        logger.info(
-            f"Loaded {len(kmer_to_level)} kmer levels (k={kmer_len}) from cache {cache_path}"
-        )
-        return kmer_to_level, kmer_len
-
     kmer_to_level: dict[str, float] = {}
     kmer_len = 0
 
@@ -115,13 +104,6 @@ def load_kmer_table(table_path: Path) -> tuple[dict[str, float], int]:
             kmer_len = len(kmer)
 
     logger.info(f"Loaded {len(kmer_to_level)} kmer levels (k={kmer_len}) from {table_path}")
-
-    # Write pickle cache for next time
-    try:
-        with open(cache_path, "wb") as f:
-            pickle.dump((kmer_to_level, kmer_len), f, protocol=pickle.HIGHEST_PROTOCOL)
-    except OSError:
-        pass  # read-only filesystem, skip caching
 
     return kmer_to_level, kmer_len
 
