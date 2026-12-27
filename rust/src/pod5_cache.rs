@@ -18,14 +18,40 @@
 //! that names the same file directly.
 //!
 //! **Always go through [`read_signals_by_ids`] or [`escapepod_signal::pod5::cached_dataset`];
-//! never call `Reader::open` or `Dataset::open` directly.** There is
-//! deliberately no file/directory branch anywhere in this module — a
-//! single-file `Dataset` costs nothing over a bare `Reader`, so one code path
-//! serves both shapes.
+//! never call `Reader::open` or `Dataset::open` directly.** One code path
+//! serves a file and a directory — a single-file `Dataset` costs nothing over
+//! a bare `Reader` — and only the thread pool it runs on differs.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use escapepod_signal::pod5::cached_dataset;
+use escapepod_signal::pod5::{Reader, Uuid, cached_dataset};
+use rayon::prelude::*;
+
+/// Threads in [`io_pool`].
+const IO_THREADS: usize = 24;
+
+/// The pool a multi-file source is read on, shared by every caller thread.
+///
+/// The files are memory-mapped, so a thread waiting on storage is a thread not
+/// running, and the number of outstanding reads is the number of threads
+/// touching pages. On rayon's global pool that is the CPU count, which on a
+/// network filesystem leaves the job near zero CPU and the storage under-asked.
+///
+/// The count is measured (issue #562, 8 CPUs, 72 files on BeeGFS): 24 threads
+/// fetch 1.3x as fast as 8, and 64 no faster than 24.
+fn io_pool() -> Result<&'static rayon::ThreadPool, String> {
+    static POOL: OnceLock<Result<rayon::ThreadPool, String>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(IO_THREADS)
+            .thread_name(|i| format!("leech-pod5-io-{i}"))
+            .build()
+            .map_err(|e| format!("Failed to start the POD5 I/O threads: {e}"))
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
 
 /// One read's signal plus the calibration needed to convert it to pA.
 pub(crate) struct BulkSignal {
@@ -65,61 +91,79 @@ pub(crate) fn read_signals_by_ids(
     pod5_path: &str,
     read_ids: &[String],
 ) -> Result<Vec<BulkSignal>, String> {
-    let target_uuids: HashSet<escapepod_signal::pod5::Uuid> = read_ids
+    let targets: HashSet<Uuid> = read_ids
         .iter()
-        .filter_map(|s| escapepod_signal::pod5::Uuid::parse_str(s).ok())
+        .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
 
     let dataset = cached_dataset(pod5_path)
         .map_err(|e| format!("Failed to open POD5 source {pod5_path}: {e}"))?;
 
-    let matched_reads = dataset
-        .reads_by_ids(&target_uuids)
-        .map_err(|e| format!("Failed to look up reads: {e}"))?;
-
-    // `run_info_index` indexes the run-info table of the FILE that owns the
-    // read, not `dataset.run_infos()` (which is deduplicated across files), so
-    // resolve it through the owning reader. A directory spanning two runs would
-    // otherwise label reads with the wrong run.
-    let mut calibrations: HashMap<String, (f32, f32, String, String)> =
-        HashMap::with_capacity(matched_reads.len());
-    for read in &matched_reads {
-        let (run_id, flow_cell_id) = match dataset
-            .owning_reader(&read.read_id)
-            .map_err(|e| format!("Failed to resolve owning file: {e}"))?
-            .and_then(|r| r.run_infos().get(read.run_info_index as usize))
-        {
-            Some(ri) => (ri.acquisition_id.clone(), ri.flow_cell_id.clone()),
-            None => (String::new(), String::new()),
-        };
-        calibrations.insert(
-            read.read_id.to_string(),
-            (
-                read.calibration_offset,
-                read.calibration_scale,
-                run_id,
-                flow_cell_id,
-            ),
-        );
+    // One file stays on the caller's thread and pool: the I/O pool's gain is
+    // measured on directories only.
+    if let (1, Some(only)) = (dataset.file_count(), dataset.reader_at(0)) {
+        return read_file_signals(only, &targets);
     }
 
-    let bulk_signals = dataset
-        .decode_bulk(&matched_reads, usize::MAX)
+    let per_file: Vec<Result<Vec<BulkSignal>, String>> = io_pool()?.install(|| {
+        (0..dataset.file_count())
+            .into_par_iter()
+            .filter_map(|i| dataset.reader_at(i))
+            .map(|reader| read_file_signals(reader, &targets))
+            .collect()
+    });
+
+    // File order, so an id carried by two files resolves to the last of them
+    // whatever order the files finished in.
+    let mut out = Vec::with_capacity(targets.len());
+    for signals in per_file {
+        out.append(&mut signals?);
+    }
+    Ok(out)
+}
+
+/// The `targets` one file owns, decoded. Ids it does not carry are skipped.
+///
+/// `run_info_index` indexes the run-info table of the FILE that owns the read,
+/// not `Dataset::run_infos()` (which is deduplicated across files), so run
+/// identity is resolved here, against that file's own reader. A directory
+/// spanning two runs would otherwise label reads with the wrong run.
+fn read_file_signals(reader: &Reader, targets: &HashSet<Uuid>) -> Result<Vec<BulkSignal>, String> {
+    let index = reader
+        .read_index()
+        .map_err(|e| format!("Failed to look up reads: {e}"))?;
+    let owned: HashSet<Uuid> = targets
+        .iter()
+        .filter(|id| index.get(id).is_some())
+        .copied()
+        .collect();
+
+    let mut reads = reader
+        .reads_by_ids(&owned)
+        .map_err(|e| format!("Failed to look up reads: {e}"))?;
+    let inputs: Vec<(usize, Vec<u64>)> = reads
+        .iter_mut()
+        .enumerate()
+        .map(|(i, read)| (i, std::mem::take(&mut read.signal_rows)))
+        .collect();
+    let signals = reader
+        .get_signal_bulk(&inputs)
         .map_err(|e| format!("Signal extraction failed: {e}"))?;
 
-    Ok(bulk_signals
+    Ok(signals
         .into_iter()
-        .map(|(read_id, signal)| {
-            let rid = read_id.to_string();
-            let (calibration_offset, calibration_scale, run_id, flow_cell_id) = calibrations
-                .get(&rid)
-                .cloned()
-                .unwrap_or((0.0, 1.0, String::new(), String::new()));
+        .map(|(i, signal)| {
+            let read = &reads[i];
+            let (run_id, flow_cell_id) = reader
+                .run_infos()
+                .get(read.run_info_index as usize)
+                .map(|ri| (ri.acquisition_id.clone(), ri.flow_cell_id.clone()))
+                .unwrap_or_default();
             BulkSignal {
-                read_id: rid,
+                read_id: read.read_id.to_string(),
                 signal,
-                calibration_offset,
-                calibration_scale,
+                calibration_offset: read.calibration_offset,
+                calibration_scale: read.calibration_scale,
                 run_id,
                 flow_cell_id,
             }
@@ -159,12 +203,11 @@ pub(crate) fn read_signal_map_and_runs_by_ids(
 
 #[cfg(test)]
 mod tests {
-    //! `Dataset::open`'s directory scan and `decode_bulk`'s owning-file
-    //! bucketing are escapepod-rs#384's contract, already covered there
-    //! (`crates/escapepod-pod5/tests/test_dataset_cache.rs`); what belongs
-    //! here is proof that *this crate's* one entry point, `read_signals_by_ids`,
-    //! is indifferent to whether `pod5_path` names a file or a directory —
-    //! the whole point of collapsing the file/directory branch (issue #339).
+    //! `Dataset::open`'s directory scan is escapepod-rs#384's contract, covered
+    //! there (`crates/escapepod-pod5/tests/test_dataset_cache.rs`). What
+    //! belongs here is proof that *this crate's* one entry point,
+    //! `read_signals_by_ids`, returns the same reads whether `pod5_path` names
+    //! a file or a directory (issue #339).
     use std::collections::HashMap;
     use std::path::Path;
 
@@ -325,6 +368,26 @@ mod tests {
             assert_eq!(b.calibration_offset, *offset);
             assert_eq!(b.calibration_scale, *scale);
         }
+    }
+
+    #[test]
+    fn ids_no_file_holds_are_absent_not_an_error() {
+        let tmp = TempDir::new().unwrap();
+        let ids_a = write_fixture(&tmp.path().join("a.pod5"), "acq_a", 2, 400);
+        let ids_b = write_fixture(&tmp.path().join("b.pod5"), "acq_b", 2, 400);
+
+        let mut asked = vec![ids_b[1].clone(), Uuid::new_v4().to_string()];
+        asked.push("not-a-uuid".to_string());
+        asked.push(ids_a[0].clone());
+        let mut got: Vec<String> = read_signals_by_ids(tmp.path().to_str().unwrap(), &asked)
+            .expect("directory read")
+            .into_iter()
+            .map(|b| b.read_id)
+            .collect();
+        got.sort();
+        let mut expected = vec![ids_a[0].clone(), ids_b[1].clone()];
+        expected.sort();
+        assert_eq!(got, expected);
     }
 
     #[test]

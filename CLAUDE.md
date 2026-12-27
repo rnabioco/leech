@@ -358,8 +358,8 @@ the run, for single-model and bundle predict alike
 `escapepod_signal::cached_dataset`. **Always go through `read_signals_by_ids`
 (or `cached_dataset`) directly; never call `Reader::open` or `Dataset::open`
 directly.** `pod5_path` may be a single file or a directory of them (a
-MinKNOW run) — there is deliberately no file/directory branch anywhere in
-this module (issue #339, on top of escapepod-rs#384's `Dataset`/`cached_dataset`).
+MinKNOW run) — one code path in this module serves both, and only the thread
+pool it runs on differs (issue #339, on top of escapepod-rs#384's `Dataset`/`cached_dataset`).
 A single-file `Dataset` costs nothing extra over a bare `Reader`, because
 every file a `Dataset` touches — one file or a hundred — is itself opened
 through the *same* `cached_reader`/`ReaderCache` a direct single-file caller
@@ -381,6 +381,14 @@ The Python side does the equivalent in `io/pod5_reader.py`, which caches an
 entered `DatasetReader` per process (entering is what warms the index) and
 already handled directory input before the Rust side could (escapepod's
 `DatasetReader` is where escapepod-rs#384's `Dataset` logic was lifted from).
+
+**`read_signals_by_ids` asks each file directly, in parallel, and never calls
+`Dataset::owning_reader` or `Dataset::decode_bulk`** (issue #562). Both need the
+dataset-wide id map, which is not warmed above 5M reads, so every worker thread
+built its own copy at the start of a run over a MinKNOW directory. A
+multi-file source is read on a dedicated 24-thread pool, because the files are
+mmapped and outstanding reads are therefore threads. A single file stays on the
+caller's pool; the gain is measured on directories only.
 
 Phase 1 (POD5 I/O) in `inference.rs` and `training.rs` runs inside `py.detach`.
 Keep it that way — holding the GIL across the I/O serializes every caller
@@ -599,8 +607,8 @@ Every chunk carries `run_id` (the POD5 `acquisition_id`) and `flow_cell_id`,
 written by both prepare backends as the npz members `run_ids`/`flow_cell_ids`
 (`""` = unknown, via `_text()`; absent on older corpora, which still load).
 **`run_info_index` is per FILE, not an index into the dataset's deduplicated
-`run_infos()`**: Rust resolves it through `Dataset::owning_reader`, Python through
-per-file `Reader`s when the source spans more than one run. Indexing the
+`run_infos()`**: Rust resolves it through the owning file's own `Reader`, Python
+through per-file `Reader`s when the source spans more than one run. Indexing the
 deduplicated list labels reads with the wrong run, silently.
 
 `leech data merge --split-by run_id` (or `--holdout-run`) holds out a whole run
