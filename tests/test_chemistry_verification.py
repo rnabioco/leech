@@ -8,12 +8,19 @@ to get reversed signal and the RNA004 table without a word, issue #148's hole).
 
 from __future__ import annotations
 
+import os
+
 import pysam
 import pytest
 from conftest import CAN_BAM, CAN_POD5, TRNA_BAM, TRNA_POD5
 
 from leech.chemistry import CHEMISTRIES, REGISTRY, verify_chemistry, verify_chemistry_against_data
-from leech.io.run_info import RunMetadata, read_basecaller_models, read_run_metadata
+from leech.io.run_info import (
+    RunMetadata,
+    _pod5_files,
+    read_basecaller_models,
+    read_run_metadata,
+)
 
 RNA_RUN = RunMetadata(kits={"sqk-rna004"}, sample_rates={4000}, experiment_types={"rna"})
 DNA_RUN = RunMetadata(kits={"sqk-lsk114"}, sample_rates={5000}, experiment_types={"genomic_dna"})
@@ -38,6 +45,46 @@ def test_run_metadata_is_read_from_the_pod5():
 
 def test_unreadable_pod5_is_unknown_not_an_error(tmp_path):
     assert read_run_metadata(tmp_path / "nope.pod5") == RunMetadata()
+
+
+def test_run_metadata_is_read_from_nested_directories(tmp_path):
+    """``pod5_pass/barcodeNN/`` (#564): the signal readers recurse, so this must.
+
+    Read one level deep, a nested run has no metadata at all and the DNA/RNA
+    contradiction below is reported as "unverified" instead of raising.
+    """
+    nested = tmp_path / "pod5_pass" / "barcode01"
+    nested.mkdir(parents=True)
+    (nested / "reads.pod5").symlink_to(CAN_POD5)
+
+    assert read_run_metadata(tmp_path) == read_run_metadata(CAN_POD5)
+    with pytest.raises(ValueError, match="contradicts"):
+        verify_chemistry_against_data("rna004", tmp_path, CAN_BAM)
+
+
+def test_run_metadata_covers_the_files_the_signal_readers_open(tmp_path):
+    """Same file set as ``DatasetReader``: recursive, through symlinked directories."""
+    from escapepod import DatasetReader
+
+    run, elsewhere = tmp_path / "run", tmp_path / "elsewhere"
+    (run / "barcode01").mkdir(parents=True)
+    elsewhere.mkdir()
+    (run / "barcode01" / "can.pod5").symlink_to(CAN_POD5)
+    (run / "barcode01" / "notes.txt").write_text("not a pod5")
+    (run / "barcode01" / "upper.POD5").write_text("not matched by the signal readers either")
+    (elsewhere / "trna.pod5").symlink_to(TRNA_POD5)
+    (run / "barcode02").symlink_to(elsewhere, target_is_directory=True)
+
+    ours = {os.path.realpath(p) for p in _pod5_files(run)}
+    assert ours == {os.path.realpath(p) for p in DatasetReader(str(run)).paths}
+    assert ours == {os.path.realpath(CAN_POD5), os.path.realpath(TRNA_POD5)}
+
+
+def test_a_symlink_cycle_does_not_hang_the_scan(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "can.pod5").symlink_to(CAN_POD5)
+    (tmp_path / "a" / "up").symlink_to(tmp_path, target_is_directory=True)
+    assert len(_pod5_files(tmp_path)) == 1
 
 
 def test_basecaller_model_is_read_from_the_bam_header(tmp_path):
