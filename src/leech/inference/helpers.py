@@ -868,7 +868,7 @@ def _extract_remora_metadata(model_path: Path) -> dict:
     import json as _json
 
     extra_files = {"meta.txt": ""}
-    torch.jit.load(str(model_path), map_location="cpu", _extra_files=extra_files)
+    torch.jit.load(str(model_path), map_location="cpu", _extra_files=extra_files)  # ty: ignore[missing-attribute]
     meta_str = extra_files.get("meta.txt", "")
     if not meta_str:
         return {}
@@ -956,7 +956,7 @@ def load_model_auto(
         # Try legacy TorchScript format
         extra = {"leech_meta.txt": ""}
         try:
-            traced = torch.jit.load(str(path), map_location=device, _extra_files=extra)
+            traced = torch.jit.load(str(path), map_location=device, _extra_files=extra)  # ty: ignore[missing-attribute]
         except Exception as e:
             logger.debug("TorchScript load failed: %s", e)
             traced = None
