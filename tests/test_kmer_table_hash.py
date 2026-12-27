@@ -14,6 +14,8 @@ fires on drift.
 from __future__ import annotations
 
 import logging
+import os
+import pickle
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,7 @@ from leech.configs import (
 )
 from leech.data import compute_kmer_table_sha256, get_kmer_table
 from leech.inference.helpers import _warn_if_kmer_table_drifted
+from leech.signal_refine import load_kmer_table
 
 
 @pytest.fixture
@@ -60,6 +63,37 @@ def test_compute_kmer_table_sha256_differs_for_different_content(tmp_path):
     f1.write_bytes(b"hello world\n")
     f2.write_bytes(b"hello world!\n")
     assert compute_kmer_table_sha256(f1) != compute_kmer_table_sha256(f2)
+
+
+def test_replaced_table_with_an_older_mtime_loads_the_new_levels(tmp_path):
+    """The levels loaded are always those of the file the hash names (#565).
+
+    Loading used to leave a ``<table>.pkl`` that was trusted while its mtime was
+    newer than the table's. Installing a different table that is *older* (``mv``,
+    ``cp -p``, ``tar``, ``rsync -t`` all keep mtimes) then loaded the previous
+    levels, while ``compute_kmer_table_sha256`` recorded the new file's hash.
+    """
+    table = tmp_path / "levels.txt"
+    table.write_text("AC\t1.0\n")
+    assert load_kmer_table(table) == ({"AC": 1.0}, 2)
+    old_sha = compute_kmer_table_sha256(table)
+
+    replacement = tmp_path / "replacement.txt"
+    replacement.write_text("AC\t2.0\n")
+    os.utime(replacement, (1_000_000_000, 1_000_000_000))
+    replacement.replace(table)
+
+    assert compute_kmer_table_sha256(table) != old_sha
+    assert load_kmer_table(table) == ({"AC": 2.0}, 2)
+    assert list(tmp_path.iterdir()) == [table], "loading a table must not write beside it"
+
+
+def test_a_cache_left_by_an_earlier_leech_is_ignored(tmp_path):
+    table = tmp_path / "levels.txt"
+    table.write_text("AC\t2.0\n")
+    with open(tmp_path / "levels.txt.pkl", "wb") as f:
+        pickle.dump(({"AC": 1.0}, 2), f)
+    assert load_kmer_table(table) == ({"AC": 2.0}, 2)
 
 
 def test_prepare_config_emits_kmer_table_sha256_when_refining():
